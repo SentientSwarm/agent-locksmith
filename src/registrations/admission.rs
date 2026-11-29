@@ -9,8 +9,11 @@ pub struct HttpAdmission {
     pub method_policy: Option<crate::method_policy::MethodPolicy>,
     /// The route's request policy (AGENT-412): `None` when it has none,
     /// else valid or present-but-invalid (which fails closed, C10). Read only
-    /// for `protocol = http` rows; always `None` on native MCP rows.
-    pub request_policy: Option<crate::repo::route_policy::StoredRoutePolicy>,
+    /// for `protocol = http` rows; always `None` on native MCP rows. Boxed:
+    /// native dispatch holds admissions across deeply nested futures, and an
+    /// inline policy overflowed the debug daemon's stack during observation
+    /// refresh (native_dispatch_process_test refresh::).
+    pub request_policy: Option<Box<crate::repo::route_policy::StoredRoutePolicy>>,
     pub agent_active: bool,
     pub grant: Result<(), &'static str>,
     pub instance: String,
@@ -126,7 +129,7 @@ fn snapshot(
             .transpose()?,
         request_policy: if row.get::<String, _>("protocol") == Protocol::Http.as_str() {
             row.get::<Option<String>, _>("request_policy")
-                .map(|s| crate::repo::route_policy::StoredRoutePolicy::parse(&s))
+                .map(|s| Box::new(crate::repo::route_policy::StoredRoutePolicy::parse(&s)))
         } else {
             None
         },
@@ -293,7 +296,7 @@ mod tests {
         assert_eq!(native_view(&repo, &identity).await, before);
         let web = repo.http_admissions(&identity, Some("web")).await.unwrap();
         assert!(matches!(
-            web[0].request_policy,
+            web[0].request_policy.as_deref(),
             Some(StoredRoutePolicy::Valid(_))
         ));
         sqlx::query("UPDATE route_request_policies SET policy = 'not json'")
@@ -301,7 +304,10 @@ mod tests {
             .await
             .unwrap();
         let web = repo.http_admissions(&identity, Some("web")).await.unwrap();
-        assert_eq!(web[0].request_policy, Some(StoredRoutePolicy::Invalid));
+        assert_eq!(
+            web[0].request_policy.as_deref(),
+            Some(&StoredRoutePolicy::Invalid)
+        );
         assert_eq!(native_view(&repo, &identity).await, before);
     }
 }

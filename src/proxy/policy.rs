@@ -17,7 +17,7 @@ pub(super) async fn check(
 ) -> Result<(), Box<Response>> {
     // AGENT-412: the route's request policy first (C9), so when a binding
     // method policy also exists the audit says which one refused.
-    match &row.request_policy {
+    match row.request_policy.as_deref() {
         None => {}
         Some(StoredRoutePolicy::Invalid) => {
             return Err(Box::new(route_policy_invalid(state, ctx).await));
