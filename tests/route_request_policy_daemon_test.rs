@@ -8,6 +8,18 @@
 //!   database;
 //! - a policy write is seen by every request admitted after it commits, under
 //!   concurrent request load, and a clear is seen by the next request.
+//!
+//! AGENT-412 (F-007) — the policy composes with the other controls:
+//!
+//! - the route policy runs before a binding method policy and both must
+//!   allow; the audit event names the one that refused (C9);
+//! - a backend switch keeps the policy on the route, which then judges the
+//!   new backend's requests (C12);
+//! - a route PUT that changes the upstream keeps it; deleting the route
+//!   removes it (C11);
+//! - the broker health probe is not subject to it (C17);
+//! - a redirect to a path outside it comes back rewritten to the route, and
+//!   following it is refused at admission.
 
 #![allow(dead_code)]
 #[path = "native_process/fixture.rs"]
@@ -405,4 +417,391 @@ async fn a_policy_write_is_seen_by_requests_after_it_commits() {
     );
     tokio::task::block_in_place(|| f.op(&["tool", "request-policy", FENCED, "--clear"]));
     assert_eq!(get(&f.http, url, &token).await, (200, None));
+}
+
+// ---------------------------------------------------------------------------
+// AGENT-412 (F-007) — the route policy composes with the other controls
+// (spec Choices C9, C11, C12, C17), on the same real daemon + CLI fixture.
+// ---------------------------------------------------------------------------
+
+const SEALING_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+/// The route's current stored policy, as `request-policy --show` prints it.
+fn shown(f: &Fixture, route: &str) -> Value {
+    f.op(&["tool", "request-policy", route, "--show"])["request_policy"].clone()
+}
+
+/// Send `method` to `url` as the agent; returns status and error code.
+async fn send(
+    http: &reqwest::Client,
+    method: reqwest::Method,
+    url: String,
+    token: &str,
+) -> (u16, Option<String>) {
+    let r = http
+        .request(method, url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let status = r.status().as_u16();
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    (status, body["error"]["code"].as_str().map(str::to_owned))
+}
+
+/// Count audit rows for `route` with `event` and a 403.
+async fn refusals(f: &Fixture, route: &str, event: &str) -> i64 {
+    use sqlx::Connection;
+    let mut c = db(f, true).await;
+    let n = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit WHERE tool = ? AND event = ? AND status = 403",
+    )
+    .bind(route)
+    .bind(event)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    n
+}
+
+/// The public id of the agent [`daemon`] registered.
+fn agent_id(f: &Fixture) -> String {
+    let a = f.op(&["agent", "list"]);
+    a.as_array()
+        .or_else(|| a["agents"].as_array())
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "rp-daemon")
+        .unwrap()["public_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// C9: the route policy runs before the binding method policy and both must
+/// allow; the audit says which one refused, and neither sends anything.
+#[tokio::test]
+async fn a_route_policy_composes_with_a_binding_method_policy() {
+    let up = upstream().await;
+    let (f, token) = daemon(&up).await;
+    let id = agent_id(&f);
+    set_policy(&f, "* /**");
+    f.op(&[
+        "agent",
+        "method-policy",
+        &id,
+        FENCED,
+        "--allow",
+        "auth.test",
+    ]);
+    let url = |m: &str| f.url(&format!("/api/{FENCED}/{m}"));
+    let post = reqwest::Method::POST;
+
+    assert_eq!(
+        send(&f.http, post.clone(), url("auth.test"), &token).await,
+        (200, None)
+    );
+    assert_eq!(sent(&up).await, 1);
+    assert_eq!(
+        send(&f.http, post.clone(), url("chat.postMessage"), &token).await,
+        (403, Some("method_not_allowed".into()))
+    );
+    assert_eq!(sent(&up).await, 1, "a method-policy refusal sends nothing");
+    assert_eq!(refusals(&f, FENCED, "method_policy_denied").await, 1);
+
+    f.op(&[
+        "tool",
+        "request-policy",
+        FENCED,
+        "--allow",
+        "* /**",
+        "--deny",
+        "POST /auth.test",
+    ]);
+    assert_eq!(
+        send(&f.http, post.clone(), url("auth.test"), &token).await,
+        (403, Some("request_not_allowed".into()))
+    );
+    assert_eq!(sent(&up).await, 1, "a route refusal sends nothing");
+    assert_eq!(refusals(&f, FENCED, "request_policy_denied").await, 1);
+    // Both refuse chat.postMessage; the route policy is judged first (C9).
+    f.op(&[
+        "tool",
+        "request-policy",
+        FENCED,
+        "--allow",
+        "* /**",
+        "--deny",
+        "POST /chat.postMessage",
+    ]);
+    assert_eq!(
+        send(&f.http, post, url("chat.postMessage"), &token).await,
+        (403, Some("request_not_allowed".into()))
+    );
+    assert_eq!(sent(&up).await, 1);
+    assert_eq!(refusals(&f, FENCED, "request_policy_denied").await, 2);
+    assert_eq!(refusals(&f, FENCED, "method_policy_denied").await, 1);
+}
+
+/// C12: a backend switch is allowed with a route policy (and no binding
+/// method policy); the policy stays with the route and applies to the new
+/// backend.
+#[tokio::test]
+async fn a_route_policy_stays_with_the_route_across_a_backend_switch() {
+    let (a, b) = (upstream().await, upstream().await);
+    let mut f = Fixture::new();
+    f.start_with_key(process::DAEMON, Some(SEALING_KEY)).await;
+    f.op(&[
+        "tool",
+        "put",
+        FENCED,
+        "--upstream",
+        &a.uri(),
+        "--auth",
+        "none",
+        "--egress",
+        "direct",
+    ]);
+    let agent = f.op(&[
+        "agent",
+        "register",
+        "--name",
+        "rp-switch",
+        "--allowlist",
+        FENCED,
+    ]);
+    let (id, token) = (
+        agent["public_id"].as_str().unwrap().to_owned(),
+        agent["token"].as_str().unwrap().to_owned(),
+    );
+    f.op(&["agent", "set-credential", &id, FENCED, "--no-auth"]);
+    set_policy(&f, "GET /items/*");
+    let before = shown(&f, FENCED);
+    assert!(before.is_object(), "{before}");
+
+    f.op(&[
+        "route",
+        "backend",
+        "put",
+        FENCED,
+        "alt",
+        "--upstream",
+        &b.uri(),
+        "--auth",
+        "none",
+        "--egress",
+        "direct",
+    ]);
+    let revision = f.op(&["route", "backend", "list", FENCED])["revision"]
+        .as_i64()
+        .unwrap()
+        .to_string();
+    let out = f.op(&[
+        "route",
+        "switch",
+        FENCED,
+        "--backend",
+        "alt",
+        "--if-match",
+        &revision,
+    ]);
+    assert_eq!(
+        (out["from"].as_str(), out["to"].as_str()),
+        (Some("primary"), Some("alt"))
+    );
+    assert_eq!(
+        shown(&f, FENCED),
+        before,
+        "the switch leaves the policy as it was"
+    );
+    // The binding stayed with the old backend; bind on the new one.
+    f.op(&["agent", "set-credential", &id, FENCED, "--no-auth"]);
+
+    let refused = get(&f.http, f.url(&format!("/api/{FENCED}/other/1")), &token).await;
+    assert_eq!(refused, (403, Some("request_not_allowed".into())));
+    assert_eq!(
+        (sent(&a).await, sent(&b).await),
+        (0, 0),
+        "nothing to either backend"
+    );
+    let allowed = get(&f.http, f.url(&format!("/api/{FENCED}/items/1")), &token).await;
+    assert_eq!(allowed, (200, None));
+    assert_eq!(
+        (sent(&a).await, sent(&b).await),
+        (0, 1),
+        "the new backend serves it"
+    );
+    f.stop();
+}
+
+/// C11: a route PUT that changes the upstream keeps the policy; deleting the
+/// route removes it, so a re-created route starts with none.
+#[tokio::test]
+async fn a_route_put_keeps_the_policy_and_a_delete_removes_it() {
+    let (a, b) = (upstream().await, upstream().await);
+    let (f, token) = daemon(&a).await;
+    set_policy(&f, "GET /items/*");
+    let before = shown(&f, FENCED);
+    f.op(&[
+        "tool",
+        "put",
+        FENCED,
+        "--upstream",
+        &b.uri(),
+        "--auth",
+        "none",
+        "--egress",
+        "direct",
+        "--description",
+        "moved",
+    ]);
+    assert_eq!(shown(&f, FENCED), before, "route PUT keeps the policy");
+    // An upstream change clears the route's grants and bindings (migration
+    // 0009), so the operator re-grants and re-binds before the agent can call.
+    let id = agent_id(&f);
+    let refused = get(&f.http, f.url(&format!("/api/{FENCED}/items/1")), &token).await;
+    assert_eq!(refused, (403, Some("tool_not_allowed".into())));
+    f.op(&[
+        "agent",
+        "modify",
+        &id,
+        "--allowlist",
+        &format!("{FENCED},{OPEN}"),
+    ]);
+    f.op(&["agent", "set-credential", &id, FENCED, "--no-auth"]);
+    let refused = get(&f.http, f.url(&format!("/api/{FENCED}/other/1")), &token).await;
+    assert_eq!(refused, (403, Some("request_not_allowed".into())));
+    assert_eq!((sent(&a).await, sent(&b).await), (0, 0));
+    let allowed = get(&f.http, f.url(&format!("/api/{FENCED}/items/1")), &token).await;
+    assert_eq!(allowed, (200, None));
+    assert_eq!(
+        (sent(&a).await, sent(&b).await),
+        (0, 1),
+        "sent to the new upstream"
+    );
+
+    f.op(&["tool", "delete", FENCED]);
+    f.op(&[
+        "tool",
+        "put",
+        FENCED,
+        "--upstream",
+        &b.uri(),
+        "--auth",
+        "none",
+        "--egress",
+        "direct",
+    ]);
+    assert_eq!(
+        shown(&f, FENCED),
+        Value::Null,
+        "a re-created route has no policy"
+    );
+}
+
+/// C17: the broker health probe is operator-configured, not an agent
+/// request, so a policy that doesn't allow the health path leaves it up.
+#[tokio::test]
+async fn the_broker_health_probe_is_not_subject_to_the_policy() {
+    let broker = upstream().await;
+    let mut f = Fixture::new();
+    f.start_with_key(process::DAEMON, Some(SEALING_KEY)).await;
+    f.op(&[
+        "tool",
+        "put",
+        "pool",
+        "--upstream",
+        &broker.uri(),
+        "--auth",
+        "none",
+        "--egress",
+        "direct",
+        "--broker",
+        "--health-path",
+        "/status",
+        "--health-interval",
+        "5",
+    ]);
+    let mut c = f.command(&["tool", "set-key", "pool"]);
+    c.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = process::Guard(c.spawn().unwrap());
+    {
+        use std::io::Write;
+        child
+            .0
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"probe-key")
+            .unwrap();
+    }
+    assert_eq!(process::wait(&mut child.0).code(), Some(0), "set-key");
+    f.op(&["tool", "request-policy", "pool", "--allow", "GET /items/*"]);
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let v: Value = f
+            .http
+            .get(f.url("/readyz"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if v["brokers"]["up"] == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "broker never counted up: {v}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let probes = broker.received_requests().await.unwrap();
+    assert!(
+        probes
+            .iter()
+            .any(|r| r.url.path() == "/status" && r.method.as_str() == "GET"),
+        "the probe reached GET /status despite the policy"
+    );
+    f.stop();
+}
+
+/// An allowed request whose upstream redirects outside the policy gets the
+/// 3xx back with Location rewritten to the route (as G-005); following it is
+/// refused at admission and sends nothing further.
+#[tokio::test]
+async fn a_redirect_outside_the_policy_is_refused_when_followed() {
+    let up = MockServer::start().await;
+    let target = format!("{}/other/1", up.uri());
+    Mock::given(wiremock::matchers::path("/items/1"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", target.as_str()))
+        .mount(&up)
+        .await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&up)
+        .await;
+    let (f, token) = daemon(&up).await;
+    set_policy(&f, "GET /items/*");
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .add_root_certificate(reqwest::Certificate::from_pem(f.pki.ca.as_bytes()).unwrap())
+        .build()
+        .unwrap();
+    let r = http
+        .get(f.url(&format!("/api/{FENCED}/items/1")))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 302);
+    let location = r.headers()["location"].to_str().unwrap().to_owned();
+    assert_eq!(location, f.url(&format!("/api/{FENCED}/other/1")));
+    assert_eq!(sent(&up).await, 1);
+    let followed = get(&http, location, &token).await;
+    assert_eq!(followed, (403, Some("request_not_allowed".into())));
+    assert_eq!(sent(&up).await, 1, "following the redirect sends nothing");
 }
