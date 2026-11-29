@@ -7,9 +7,14 @@ upstream (SMK-AGT-103), F-008 discovery (SMK-AGT-104), and F-009 the route
 PUT protocol-change refusal (SMK-AGT-105) and the fail-closed invalid stored
 policy (SMK-AGT-106), and F-010 the read-only GitHub checks route against the
 local stub in fakes/github_checks.py (SMK-AGT-107), and F-011 a deny-fenced
-main GitHub route plus a git-shaped route against recording stubs (SMK-AGT-108).
+main GitHub route plus a git-shaped route against recording stubs (SMK-AGT-108),
+and D-002 runs the cli-reference section's shell commands as written (SMK-AGT-109).
 """
+import os
+import re
+import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -579,3 +584,85 @@ def test_deny_fenced_github_routes(target_factory):
     finally:
         api.close()
         git.close()
+
+
+# D-002: every shell command in docs/reference/cli-reference.md#route-request-policy
+# runs as written against a real daemon, and does what the section says.
+DOC = Path(__file__).resolve().parents[2] / "docs" / "reference" / "cli-reference.md"
+
+
+def doc_commands(heading="### Route request policy"):
+    """The section's bash blocks as commands: continuations joined, comments dropped."""
+    text = DOC.read_text()
+    section = text.split(f"\n{heading}\n", 1)[1].split("\n### ", 1)[0]
+    commands = []
+    for block in re.findall(r"```bash\n(.*?)```", section, re.S):
+        joined = re.sub(r"\\\n\s*", " ", block)
+        commands += [c.strip() for c in joined.splitlines() if c.strip() and not c.lstrip().startswith("#")]
+    return commands
+
+
+@case("SMK-AGT-109", area="AGT", kind="positive",
+      covers=[API[0], "cli.tool.request-policy", ROUTES["tools"]["PUT"]],
+      codes=["request_not_allowed"])
+def test_cli_reference_commands_run_as_written(target_factory):
+    """The cli-reference section's commands set, show and clear policies through the
+    CLI and the admin API exactly as written, and the resulting policies refuse and
+    admit what the section says."""
+    from fakes.agt_upstream import Upstream
+
+    t = target_factory(label="agt-request-policy-doc", upstream=False)
+    up = Upstream()
+    try:
+        run_doc_commands(t, up)
+    finally:
+        up.close()
+
+
+def run_doc_commands(t, up):
+    from fakes.agt_support import enrol
+
+    checks, api = "github-checks-example-org", "github-api-example-org"
+    for name in (checks, api):
+        put_tool(t, name, up.url, "none", "--egress", "direct")
+    commands = doc_commands()
+    assert len(commands) >= 5 and sum("curl" in c for c in commands) == 1, commands
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LOCKSMITH_")}
+    env.update(PATH=f"{t.bins}:{env['PATH']}", LOCKSMITH_SOCKET=str(t.socket),
+               LOCKSMITH_OP_TOKEN=t.op_token)
+    for command in commands:
+        proc = subprocess.run(["bash", "-c", command], env=env, capture_output=True,
+                              text=True, timeout=60, check=False)
+        t.bundle.transcript(t.current_case, "doc-command",
+                            f"$ {command}\nexit {proc.returncode}\n--- stdout\n{proc.stdout}"
+                            f"\n--- stderr\n{proc.stderr}")
+        assert proc.returncode == 0, (command, proc.stderr)
+
+    # End state: the curl PUT replaced the cleared checks policy; the deny fence stands.
+    r = uds(t, "GET", path("tools", checks))
+    assert r.json["request_policy"] == {
+        "allow": [{"methods": ["GET", "HEAD"], "path": "/repos/example-org/*/check-runs/*"}],
+        "deny": []}, r.text
+    fence = uds(t, "GET", path("tools", api)).json["request_policy"]
+    assert fence["allow"] == [{"methods": ["*"], "path": "/**"}]
+    assert len(fence["deny"]) == 3, fence
+
+    a = enrol(t, "qa-doc-reader", [checks, api], {checks: ["--no-auth"], api: ["--no-auth"]})
+    cases = [
+        (checks, "GET", "/repos/example-org/demo/check-runs/1", 200),
+        (checks, "GET", "/repos/example-org/demo/commits/abc/check-runs", 403),
+        (checks, "GET", "/repos/example-org/demo/check-runs/1?filter=latest", 200),
+        (api, "GET", "/repos/o/r/pulls", 200),
+        (api, "DELETE", "/repos/o/r", 403),
+        (api, "POST", "/repos/o/r/hooks", 403),
+        (api, "PUT", "/repos/o/r/branches/feature/x/protection", 403),
+        (api, "GET", "/repos/o/r/hook%73", 403),
+    ]
+    for route, method, p, status in cases:
+        before = up.count()
+        res = t.http(method, f"/api/{route}{p}", token=a["token"])
+        assert res.status == status, (route, method, p, res.text)
+        if status == 403:
+            assert res.code == "request_not_allowed" and up.count() == before, (method, p)
+        else:
+            assert up.count() == before + 1, (method, p)

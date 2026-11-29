@@ -70,8 +70,8 @@ entries without descriptors need public API instructions. A connection name
 does not imply a chat endpoint. See [HTTP discovery](../agents/http-services.md).
 
 When an HTTP connection's route has a request policy, the personalized section
-adds a `#### Request policy for <connection>` subsection after the HTTP
-connections table. It lists `Allowed requests:` and, when the policy has deny
+adds a ``#### Request policy for `<connection>` `` subsection (the name in
+backticks) after the HTTP connections table. It lists `Allowed requests:` and, when the policy has deny
 rules, `Refused requests:`, one rule per line as `` `METHODS PATH` `` (methods
 comma-joined, for example `` `GET,HEAD /repos/acme/*/commits/*/check-runs` ``),
 followed by a sentence saying a request outside the policy returns 403

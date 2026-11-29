@@ -130,6 +130,22 @@ Use the [versioned HTTP service contract](../agents/http-services.md) to constru
 its descriptions do not enforce method/path grants. Unrelated metadata stays
 private. Legacy entries without a descriptor retain their existing behavior.
 
+An entry whose route has a request policy also carries `request_policy`, the
+rules Locksmith enforces on `/api/{tool_name}/...`; entries without one have
+no such key:
+
+```json
+"request_policy": {
+  "allow": [{"methods": ["GET", "HEAD"], "path": "/repos/example-org/*/commits/*/check-runs"}],
+  "deny": []
+}
+```
+
+A request is admitted only when it matches an `allow` rule and no `deny`
+rule. See [HTTP discovery](../agents/http-services.md#request-policy) for the
+rule syntax and the [CLI reference](cli-reference.md#route-request-policy)
+for the operator side.
+
 ### `GET /models` — kind=model discovery
 
 ```
@@ -156,6 +172,11 @@ The provider call. Locksmith:
 3. Looks up the registration in the catalog.
 4. Requires an explicit `(agent, registration)` binding, including `none`.
    Missing selection denies with 403 before dispatch; no registration default.
+   If the route has a request policy, the method and canonical path must
+   match it and no method-override header may be sent (403
+   `request_not_allowed`), then any binding method policy
+   (403 `method_not_allowed`); both run before the rate limit and before
+   any credential is resolved.
 5. Resolves only the selected source; unavailable sources deny with 503.
    Strips agent-supplied auth and injects only that selected credential.
 6. Forwards to the registration's `upstream + /{*path}`.
@@ -263,7 +284,7 @@ Every error locksmith generates on the proxy path renders as:
 ```json
 {
   "error": {
-    "type": "...",     // auth_error | authz_error | not_found | bad_request | payload_too_large | availability_error | upstream_error | timeout | response_size_exceeded | response_content_type_disallowed
+    "type": "...",     // auth_error | authz_error | authorization_error | not_found | bad_request | payload_too_large | availability_error | upstream_error | timeout | response_size_exceeded | response_content_type_disallowed
     "code": "...",     // specific machine-readable code
     "message": "..."   // human-readable explanation
   }
@@ -283,11 +304,14 @@ Codes:
 | 400 | `bad_request` | `path_too_long` | The upstream URL path (base included, after Locksmith decodes the request path once) still holds an escape and is too long to check against the base path: over 16 KiB, or 8 KiB when it needs folded readings. Nothing is sent. |
 | 401 | `auth_error` | `invalid_credential` | Bearer missing, malformed or rejected (uniform wire code), or the agent is no longer active. |
 | 403 | `authz_error` | `tool_not_allowed` | ACL denies, or no explicit account binding; audit distinguishes the cause. |
+| 403 | `authorization_error` | `method_not_allowed` | The agent's binding has an [upstream method policy](cli-reference.md#upstream-method-policy) that refuses the method segment. Nothing is sent. |
+| 403 | `authorization_error` | `request_not_allowed` | The route's request policy refuses the method or path: no `allow` rule matches, a `deny` rule matches, the path is not canonical (a `%`-escape, a character outside `A-Z a-z 0-9 - . _ ~`, an empty, `.` or `..` segment, a trailing slash or the bare route root) or a method-override header was sent. Nothing is sent. |
 | 404 | `not_found` | `tool_not_found` | Allowlisted name that is not registered or not enabled. |
 | 413 | `payload_too_large` | `codex_body_too_large` | Codex `/responses` request body over the route's `body_limit_bytes`. Nothing is sent. |
 | 502 | `upstream_error` | `upstream_error` | Upstream unreachable, the request to it failed, or its response body could not be read. |
 | 502 | `response_content_type_disallowed` | `response_content_type_disallowed` | M7 content-type allowlist rejected the response. |
 | 502 | `response_size_exceeded` | `response_size_exceeded` | M7 size cap exceeded on a buffered response (redaction configured). Streamed responses are truncated instead; see below. |
+| 503 | `availability_error` | `request_policy_invalid` | The route's stored request policy no longer validates; the route fails closed and is left out of discovery until the operator sets or clears it. Nothing is sent. |
 | 503 | `availability_error` | `connection_not_active` | Registration is not active in the running daemon (for example, persisted and runtime state differ). |
 | 503 | `auth_error` | `credential_unresolved` | Selected source unavailable; no alternate/default dispatch. |
 | 503 | `availability_error` | `audit_unavailable` | The database is not taking writes, so the request's audit row could not be written; refused before dispatch. `/readyz` reports `database_unwritable` until a write succeeds. |
@@ -342,6 +366,23 @@ Locksmith does NOT pass through arbitrary correlation IDs — if you
 need request-level correlation, your agent should set its own
 identifying header (e.g., `x-request-id: ...`) which locksmith
 forwards untouched.
+
+## Operator routes that change this contract
+
+Agents cannot call these; they are on the admin socket (or admin HTTPS) with
+an operator credential. They are listed because they change what an agent's
+`/api` calls and discovery return.
+
+| Route | Effect |
+|---|---|
+| `PUT /admin/operator/tools/{name}/request-policy` | Set a tool route's request policy (body `{"allow": [...], "deny": [...]}`). |
+| `GET /admin/operator/tools/{name}/request-policy` | Show it (`request_policy`, or `null`). |
+| `DELETE /admin/operator/tools/{name}/request-policy` | Clear it; the route is no longer restricted by a route policy. |
+| `PUT`, `GET`, `DELETE /admin/operator/models/{name}/request-policy` | The same for a model route. |
+
+Changes apply to the next admitted request, without a restart. See the
+[CLI reference](cli-reference.md#route-request-policy) for the rule syntax,
+bounds and errors.
 
 ## Worked example: Anthropic
 

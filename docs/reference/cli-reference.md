@@ -515,6 +515,141 @@ stay in force until the next change or a restart, though `list` already
 shows the stored ones. Buckets are held in memory, so a restart refills
 them.
 
+### Route request policy
+
+A tool or model route can carry one **request policy**: the methods and
+paths agents may call through `/api/<route>`. Use it to forward only the
+part of an upstream API a broad credential reaches.
+
+```bash
+# Read-only: GET and HEAD on a few paths, with the owner as a literal segment
+locksmith tool request-policy github-checks-example-org \
+  --allow 'GET,HEAD /repos/example-org/*/commits/*/check-runs' \
+  --allow 'GET,HEAD /repos/example-org/*/check-runs/*/annotations'
+
+# Deny fence: allow everything except a list
+locksmith tool request-policy github-api-example-org --allow '* /**' \
+  --deny 'DELETE /**' \
+  --deny '* /repos/*/*/hooks/**' \
+  --deny 'PUT,POST,PATCH,DELETE /repos/*/*/branches/**'
+
+locksmith tool request-policy github-checks-example-org --show
+locksmith tool request-policy github-checks-example-org --clear
+```
+
+`locksmith model request-policy <name>` takes the same options. Exactly one
+of `--allow` (with optional `--deny`), `--show` or `--clear` is required.
+Each `--allow` call replaces the whole policy, live, without a restart;
+`--clear` removes it, and the route is no longer restricted by a route
+policy (a binding method policy still applies). With no policy a
+route behaves as before. Quote each rule to keep the shell from expanding
+`*`.
+
+**Rules.** `--allow` and `--deny` take `'<METHODS> <PATH>'` and repeat:
+
+- `METHODS` is a comma-separated list of `GET`, `HEAD`, `POST`, `PUT`,
+  `PATCH`, `DELETE`, `OPTIONS` (upper case, each at most once), or `*`
+  alone for all seven. HEAD is not implied by GET. A request with any other
+  method never matches.
+- `PATH` is absolute, relative to the route (`/repos/...` matches
+  `/api/<route>/repos/...`). Each segment is a literal made of `A-Z a-z 0-9
+  - . _ ~` (never `.` or `..`), `*` for exactly one whole non-empty segment,
+  or `**`, as the last segment only, for zero or more remaining segments.
+  No partial wildcards (`check-*`), no `**` in the middle, no regex.
+  Literals match case-sensitively: `example-org` does not match
+  `Example-Org`.
+- Bounds: `allow` holds at least one rule; `allow` and `deny` together
+  hold at most 64; a path is at most 512 bytes and 32 segments. To allow
+  nothing, disable the route instead.
+
+A rule that is not exactly one space between its two halves is a usage
+error (exit 2) and sends nothing. A rule the daemon refuses (an unknown
+method, a bad path, too many rules) returns 400 `invalid_request_policy` /
+exit 1, and the stored policy is unchanged.
+
+**Matching.** A request passes only if it matches at least one `allow`
+rule and no `deny` rule: deny wins. The query string is not part of the
+match. Under a policy, the path after `/api/<route>` must already be
+canonical: any `%`-escape, any character outside the set above (`:`, `@`,
+`+`, `,`, `=`, a space), an empty, `.` or `..` segment, a trailing slash or
+the bare route root is refused, never normalized, so an encoded alias such
+as `hook%73` cannot pass a deny rule for `hooks`. As a backstop, the URL
+Locksmith would send must have the upstream's origin and exactly the
+upstream's base path followed by that raw path; otherwise the request is
+refused as `path_not_canonical`. A request carrying
+`X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` is
+refused too, since some upstreams honour them. A refused request gets 403
+`request_not_allowed` before any rate limit, credential or upstream work,
+a `request_policy_denied` security audit row with `details.reason`
+(`not_allowed`, `denied_by_rule`, `path_not_canonical` or
+`method_override_header`) and an Info line in the operational log (route,
+method and reason; never the query or headers). Requests admitted before a
+change may finish under the old policy.
+
+**Writing deny rules.** A mid-path `*` matches one segment, so where the
+upstream accepts `/` inside a parameter (a branch named `feature/x`), end
+deny patterns in `**`: write `PUT,POST,PATCH,DELETE /repos/*/*/branches/**`,
+not `.../branches/*/protection`. Allow lists fail safe the other way: an
+unexpected depth is refused. The policy sees only the method and path, not
+the body. A GraphQL endpoint takes every query and mutation as `POST` to
+one path, so a deny fence cannot tell a read from a write there; deny the
+endpoint (`--deny 'POST /graphql'`) if the fence must hold.
+
+**Composition.** The route policy runs first, then any
+[binding method policy](#upstream-method-policy) on the agent's binding;
+both must allow, and their codes differ (`request_not_allowed`,
+`method_not_allowed`), so audit shows which one refused. The policy belongs
+to the route, not to a binding, so it applies to every agent and to
+bindings added later. It survives route `put` (upstream, egress, key,
+description), disable and enable, key rotation, seed reload, restarts and
+[backend switches](#route-backends): unlike a binding method policy it does
+not block a switch, and it applies to whichever backend is active. A
+`put` that changes the route's protocol away from `http` while it has a
+policy is refused (409 `request_policy_present`); clear the policy first.
+Deleting an operator-created route removes it, so a recreated route starts
+with none. `delete` on a seeded route only disables it, so the policy stays
+and applies again after `enable`; clear it first to drop it. The
+broker health probe is not an agent request and is not checked.
+
+**Invalid stored policy.** A stored policy that no longer validates fails
+closed: every request that passes the grant and binding checks gets 503
+`request_policy_invalid`
+(audit `details.cause: request_policy_invalid`, an Error operational-log
+line), nothing is sent upstream, and the route is left out of `/tools`,
+`/models` and `/skill`. `--show` reports `request_policy: null` with
+`request_policy_invalid: true`; set or clear the policy to recover.
+
+**Discovery.** Agents see the policy as `request_policy: {allow, deny}` on
+the route's `/tools` or `/models` entry, and tool routes get a "Request
+policy for `<connection>`" subsection in the personalized `/skill` (see
+the [skill reference](skill-reference.md#http-operations-and-repair)).
+
+**Admin API.** `PUT`, `GET` and `DELETE
+/admin/operator/{tools,models}/{name}/request-policy`. The PUT body is the
+policy itself; `deny` may be omitted, and any other field is refused:
+
+```bash
+curl -fsS --unix-socket "$LOCKSMITH_SOCKET" -X PUT \
+  -H "Authorization: Bearer $LOCKSMITH_OP_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"allow":[{"methods":["GET","HEAD"],"path":"/repos/example-org/*/check-runs/*"}],"deny":[]}' \
+  http://localhost/admin/operator/tools/github-checks-example-org/request-policy
+```
+
+All three answer `{"registration": "<name>", "request_policy": <policy or
+null>}`; clearing a route with no policy succeeds too. Errors: 400
+`invalid_request_policy` (bad JSON, a missing or empty `allow`, an unknown
+field at any level, or a rule outside the syntax or bounds), 404 `unknown_name`, 409 `wrong_kind` (a
+model under `tools`, a tool under `models`, or an `infra` registration,
+which has no agent surface), 400 `request_policy_unsupported` (a native
+MCP route, which has no `/api` path), 503 `database_busy` (nothing was
+written; retry) and 500 `internal_error` (an unexpected database error). Each PUT and DELETE on a route that exists writes one
+`request_policy_changed` operator audit event: `allowed`, or `denied` with
+`details.code` when refused. `details.request_policy` holds the rules on a
+successful PUT and on one refused after its body validated; it is `null` on
+every DELETE, allowed or refused, and on a PUT refused with `wrong_kind` or
+`invalid_request_policy`.
+Rules hold no credential values.
+
 ### Per-route upstream CA
 
 An HTTPS upstream behind a private CA can carry its own trust anchors:

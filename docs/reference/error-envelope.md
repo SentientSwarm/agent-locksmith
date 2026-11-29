@@ -39,11 +39,16 @@ Proxy-path types and codes are listed in the [wire contract](wire-contract.md#er
 | 401 | `auth_error` | `invalid_credential` | Bearer missing, malformed, unknown public_id, wrong-namespace, expired, revoked, secret-mismatch — any reason at all. The wire **does not** distinguish between these (see Q-8 below). |
 | 401 | `auth_error` | `internal_error` | Internal failure during auth (DB unreachable, etc.). The audit log carries the discriminating cause. |
 | 403 | `authz_error` | `tool_not_allowed` | Valid identity, but ACL denies or the explicit account binding is missing; inspect the operator audit reason. |
+| 403 | `authorization_error` | `request_not_allowed` | The route's [request policy](cli-reference.md#route-request-policy) refuses the request's method or path (no allow rule matches, a deny rule matches, the path is not canonical, or a method-override header was sent). Refused before any rate limit, credential or upstream work; audit `request_policy_denied` carries `details.reason`. |
+| 503 | `availability_error` | `request_policy_invalid` | The route's stored request policy no longer validates, so the route fails closed; nothing is sent upstream. The operator sets or clears the policy. |
 | 409 | `conflict` | `wrong_kind` | (v2.0.0+) Operation references a name registered under a different kind (e.g., `PUT /admin/models/anthropic` when anthropic is `kind=tool`). Cross-kind name reuse returns this code. |
 | 400 | `bad_request` | `reserved_name` | (v2.0.0+) Admin operation tried to register a name on the reserved list (`livez`, `readyz`, `version`, `health`, `skill`, `tools`, `models`, `admin`, `api`). |
 | 400 | `bad_request` | `invalid_name` | Admin operation used a registration name that fails name validation. |
 | 400 | `bad_request` | `invalid_metadata` | Registration metadata fails per-kind validation. |
 | 400 | `bad_request` | `invalid_mcp` | Native MCP registration config is invalid. See [native setup](../operator/native-mcp.md). |
+| 400 | `bad_request` | `invalid_request_policy` | A route request policy write (`PUT /admin/operator/{tools,models}/{name}/request-policy`) is not valid JSON, has an unknown field, or breaks the rule syntax or bounds. Nothing is stored. |
+| 400 | `bad_request` | `request_policy_unsupported` | A request policy read or write names a native MCP route, which has no `/api` path. |
+| 409 | `conflict` | `request_policy_present` | A route `put` would change the protocol of a route that has a request policy away from `http`. Clear the policy first; nothing changes. |
 | 400 / 404 / 409 / 428 / 503 | `bad_request` / `not_found` / `conflict` / `precondition_required` / `unavailable` | `definition_invalid` / `definition_not_found` / `definition_conflict` / `definition_precondition_required` / `definition_unavailable` | Integration definition operations. See [integration definitions](../operator/integration-definitions.md). |
 | 400 | `bad_request` | `auth_required` | (v2.0.0+) Admin operation registered `kind=tool` without `auth:` — must state `auth: none` explicitly for authless tools. |
 | 400 | `bad_request` | `invalid_upstream` | Operator tool/model destination is not an absolute HTTP(S) base URL, or contains userinfo, query or fragment. Validation does not echo the URL; no row, grant or selection changes. See [operator onboarding](../operator/connector-onboarding.md). |
@@ -109,6 +114,7 @@ Content-Type: application/json
 - **Read `code`, not `message`.** Codes are the stable contract; messages may evolve.
 - **Don't try to parse 401 sub-reasons from the wire.** They aren't there. If you persistently 401, ask the operator to grep the audit log for your `public_id`.
 - **403 `tool_not_allowed` needs operator diagnosis.** Audit `account_binding_missing` means select the intended account; `not_in_allowlist` / `in_denylist` mean review intended ACL policy. A deliberate repair can work with the same bearer. Never broaden ACLs as a universal repair or downgrade authentication.
+- **403 `request_not_allowed` is the route's request policy.** The route allows only the methods and paths in the `request_policy` its `/tools` or `/models` entry lists. Build a request that matches a rule; don't probe encoded or reshaped variants, which are refused too.
 - **429 `rate_limited` honors `Retry-After`.** Back off for the indicated seconds.
 - **503 requires selected-source diagnosis.** Ask the operator to inspect safe references/labels/status and repair the selected source. Never retry an alternate account, registration default or unauthenticated call. Other 5xx errors should also be surfaced without tight loops.
 
