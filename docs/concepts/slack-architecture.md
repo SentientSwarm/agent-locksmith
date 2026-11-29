@@ -3,7 +3,7 @@ template: arc42
 status: as-built primitives and accepted rollout boundaries; deployment pending
 date: 2026-11-23
 revision: agent-locksmith@ff80e6d31710dbd1ef0f13b7c0474d4d18b7d380
-related_revisions: [layer8-proxy-site@67fa280b, hermes-agent@0f602c5f6f]
+related_revisions: [hermes-agent@0f602c5f6f]
 ---
 
 # Slack through Locksmith
@@ -12,15 +12,15 @@ related_revisions: [layer8-proxy-site@67fa280b, hermes-agent@0f602c5f6f]
 
 Keep Slack credentials in Locksmith while giving each agent an explicit account
 and method policy. Credential custody, workspace correctness and per-identity
-revocation take priority over convenience. Operators own setup; herd agents act
-as John; app agents retain their bot identities. This document covers the built
-primitives and the accepted deployment boundaries, not a completed rollout.
+revocation take priority over convenience. Operators own setup; user-delegated
+agents act as the operator's Slack user; app agents retain their bot identities.
+This document covers the built primitives and the accepted deployment
+boundaries, not a completed rollout.
 
 ## 2 Constraints
 
-The first workspace is WeModulate on staging edge Locksmith, port 9300. The site
-still describes build `e7c006d`; the newer policy and workspace primitives exist
-on this feature branch, not thereby on staging. See the site edge README and
+The first rollout targets one Slack workspace on a staging Locksmith; its
+deployment state is tracked outside this repository. See
 [ADR-0003](../adr/0003-slack-route-and-binding.md). Live posts and agent cutovers
 remain attended. Tokens and client secrets use stdin/authenticated bodies;
 agent bearer files belong outside repositories with mode 0600.
@@ -34,7 +34,7 @@ Socket Mode frames are a deliberate direct connection in the target design.
 ```mermaid
 flowchart LR
   operator["Operator [Person]"] --> locksmith["Locksmith [Software System]"]
-  agent["Herd/app agent [Software System, external]"] --> locksmith
+  agent["User-delegated/app agent [Software System, external]"] --> locksmith
   locksmith --> slack["Slack API, files and MCP [Software System, external]"]
   agent -. "planned direct Socket Mode WebSocket" .-> slack
 ```
@@ -84,7 +84,7 @@ These are the built contracts; target deployment paths are identified explicitly
 | Backend switch | 409 `backend_method_policy_present` if any route binding has a policy; checked before mutation inside the switch transaction (`src/registrations/backends.rs:438`); [ADR-0004](../adr/0004-refuse-backend-switch-with-policy.md) |
 | Account selection | Broker sends route key; ordinary stored bearer materializes only selected source (`src/proxy/admission.rs:84`, `src/proxy/selection.rs:60`) |
 | MCP account | Fixed `slack-confidential-v1` scope and workspace/user checks (`src/oauth/consent/slack.rs:8`, `src/oauth/consent/slack_identity.rs:19`); [operator contract](../operator/slack-oauth.md) |
-| Socket setup, planned | Separate route for `apps.connections.open` with app-level credential, then direct WebSocket; existing matrix HTTP check in layer8-proxy-site `edge/evo-x2-1/locksmith/route_matrix.py:59` |
+| Socket setup, planned | Separate route for `apps.connections.open` with app-level credential, then direct WebSocket; an existing deployment route-matrix check already exercises the HTTP method |
 | File downloads, planned | Separate `files.slack.com` route with bot credential; F-011 must map approved private URLs and keep bearer credentials on their intended hop |
 
 ## 6 Runtime view
@@ -123,8 +123,8 @@ method policies; refusal avoids restoring a restricted binding unrestricted.
 
 ## 7 Deployment view
 
-The staging site is in layer8-proxy-site `edge/evo-x2-1/locksmith/`; the README
-links the decision. Its current deployment pin predates F-001/F-002. Deploying
+The staging deployment is configured in a separate site repository that links
+this decision. Its current deployment pin predates F-001/F-002. Deploying
 those binaries, provisioning accounts, admitting app addresses and changing
 runtimes are later entries. Production edge cutover is separate. Hermes at the
 pinned revision still constructs its own token-bearing Slack client
@@ -186,8 +186,9 @@ scopes cannot meet full private/DM participation; live custom-contract acceptanc
 is unknown. The current Hermes adapter retains Slack tokens and direct private
 file downloads (`plugins/platforms/slack/adapter.py:6402` in hermes-agent).
 Direct Socket Mode traffic exposes a transient capability to the runtime and
-bypasses Locksmith frame audit. Acting as John permits reading his private
-content and posting as him, accepted at spec sign-off.
+bypasses Locksmith frame audit. Acting as the operator's Slack user permits
+reading that user's private content and posting as them, accepted at spec
+sign-off.
 
 Not yet documented: exact deployed workspace/account fingerprints, per-VM
 provisioning, custom MCP acceptance results, adapter configuration, agent cutover

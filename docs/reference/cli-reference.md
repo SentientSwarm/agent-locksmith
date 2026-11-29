@@ -168,10 +168,10 @@ names, `op://` references and credential values are never recorded.
 An existing HTTP tool/model binding can restrict Slack-style method names:
 
 ```sh
-locksmith agent method-policy <public_id> slack-wemodulate \
+locksmith agent method-policy <public_id> slack-example \
   --allow 'conversations.*,chat.*,reactions.*,files.*,users.*,search.*,pins.*,auth.test' \
   --deny 'admin.*,team.*,users.profile.set,apps.*'
-locksmith agent method-policy <public_id> slack-wemodulate --clear
+locksmith agent method-policy <public_id> slack-example --clear
 ```
 
 Each call replaces the entire policy, live. `--allow` and `--deny` accept
@@ -836,7 +836,7 @@ reads never reveal the value. Slack `oauth connect` requires explicit
 
 ## Slack workspace check
 
-Create a Slack HTTP tool route with `tool put slack-wemodulate --upstream
+Create a Slack HTTP tool route with `tool put slack-example --upstream
 https://slack.com/api --auth none --broker --slack-team-id T0123456789` (choose
 `--egress direct` or configure the egress proxy). The declaration is stored as
 `metadata.slack_team_id`; the operator API accepts that same metadata string.

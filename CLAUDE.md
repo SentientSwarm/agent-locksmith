@@ -44,7 +44,7 @@ Recent phase shipments:
   now removes it alongside the G3 store/stream/instructions fixups.
 - **v2.5.0 / v2.5.1**: Phase H operator guide (1Password setup) +
   personalized `/skill` catalog-read fix (WEM-334).
-- **Phase I** (v2.6.0, pairs with layer8-proxy v1.6.0): codex
+- **Phase I** (v2.6.0, pairs with a companion proxy-stack release): codex
   seed-upstream `/backend-api/codex` suffix fix (catalog 2.2.0, #90)
   so seed-default deployments trigger the G2–G5 codex behaviors. Agent
   endpoints reach hermes agents through locksmith as ordinary
@@ -54,7 +54,7 @@ Recent phase shipments:
 - **Upstream CA trust** (v2.7.0): optional `tls.upstream_ca_bundle`
   config adds a private/internal CA to reqwest's roots so locksmith can
   verify HTTPS upstreams behind an internal CA. Enables an internal MCP
-  passthrough (layer8-proxy MCP registrar script).
+  passthrough (deployment-side MCP registrar script).
   Adds roots only; never disables verification.
 - **Query-string forwarding** (v2.7.1): `proxy_handler` re-attaches the
   inbound query string (`req.uri().query()`) to the upstream URL — axum's

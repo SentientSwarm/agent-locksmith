@@ -37,7 +37,7 @@ entries:
 
   - name: lf-scan
     kind: infra
-    description: "Layer8 scanner"
+    description: "Example scanner"
     upstream: "http://lf-scan:8080"
     auth:
       kind: header
@@ -86,7 +86,7 @@ entries:
 
   - name: lf-scan
     kind: infra
-    description: "Layer8 scanner"
+    description: "Example scanner"
     upstream: "http://lf-scan:8080"
     auth:
       kind: header
