@@ -48,11 +48,11 @@ forward. Read Upgrading, below, before you install it.
   `cargo +1.94.0 build --locked --release --bins`
   ([install guide](docs/guide/01-install.md#install-the-binaries)).
 - 3.0.0 migrates its database forward when it starts. From v2.8.0 it
-  applies migrations 0009 to 0029. From the pre-release candidate
+  applies migrations 0009 to 0030. From the pre-release candidate
   b0cf08c, which also reports version 3.0.0 (`locksmithd --build-info`
-  names the revision), it applies 0023 to 0029: per-route upstream CA,
+  names the revision), it applies 0023 to 0030: per-route upstream CA,
   request profiles, route backends, broker backends, rate limits, binding
-  method policy and the write probe.
+  method policy, the write probe and route request policies.
 - Migrations are forward-only. An older binary refuses to start on a
   database a newer one has migrated, so downgrading means stopping the
   daemon and restoring the backup taken before the upgrade. Take it with
@@ -845,6 +845,29 @@ forward. Read Upgrading, below, before you install it.
   `Retry-After` before anything is sent upstream; a concurrency slot is
   held until a streamed body ends. Changes apply live and are audited.
   Migration 0027 adds the `rate_limits` table.
+- Route request policies (AGENT-412). An operator can limit an HTTP tool
+  or model route to the methods and paths agents may call through it,
+  so a broad credential, such as a classic GitHub token, reaches only
+  part of its API. `locksmith tool|model request-policy <route> --allow
+  '<METHODS> <PATH>' [--deny ...]` sets the policy (`--show` and
+  `--clear` read and remove it); the admin API is `PUT`, `GET` and
+  `DELETE /admin/operator/{tools,models}/{name}/request-policy`. Paths
+  are literal segments, `*` for one segment and a final `**`; no regex.
+  A request must match an allow rule and no deny rule (deny wins), and
+  its path must already be canonical. Otherwise it gets 403
+  `request_not_allowed` before any rate limit, credential resolution or
+  upstream work, with a `request_policy_denied` audit row and an
+  operational-log line. A stored policy that no longer validates fails
+  closed with 503 `request_policy_invalid`. Agents see the policy as
+  `request_policy` on the route's `/tools` or `/models` entry and in the
+  personalized `/skill`. Writes are refused with 400
+  `invalid_request_policy` or `request_policy_unsupported` (native MCP
+  routes), and changing a route's protocol while it has a policy with
+  409 `request_policy_present`. Changes apply live and are audited as
+  `request_policy_changed`. Migration 0030 adds the
+  `route_request_policies` table. See the
+  [reference](docs/reference/cli-reference.md#route-request-policy) and
+  [journey 11](docs/guide/11-route-request-policy.md).
 - Content inspection (AGENT-262). An `inspection:` config block gives a
   route request and response scanners with a verdict on a hit (`pass`,
   `flag`, `redact` or `block`) and a choice of failing open or closed.
