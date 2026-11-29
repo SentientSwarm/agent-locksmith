@@ -1,10 +1,9 @@
 //! `locksmith bootstrap-operator` — mint a fresh operator credential.
 //!
-//! Self-contained Rust-native flow that replaces the
-//! `layer8-proxy-site/scripts/bootstrap-operator.py` site-side helper.
-//! Useful for standalone agent-locksmith deployments (developer
-//! evaluation, embedding in your own infra) where the layer8-proxy
-//! bundle's sealed-creds pipeline isn't in play.
+//! Self-contained Rust-native flow that replaces site-side helper
+//! scripts. Useful for standalone agent-locksmith deployments
+//! (developer evaluation, embedding in your own infra) where no
+//! deployment-side sealed-credentials pipeline is in play.
 //!
 //! Output:
 //! - **stdout** — `operators.yaml` content (one operator entry).
@@ -16,10 +15,9 @@
 //! Wire format matches what the daemon's
 //! `OperatorAuthenticator::load` expects: `lkop_<public_id>.<secret>`.
 //!
-//! For production deploys, use the
-//! `layer8-proxy-site/examples/bootstrap-operator.py` (or the local
-//! site-repo equivalent) which seals the wire token at-rest via
-//! systemd-creds / openssl.
+//! For production deploys, use a deployment-side helper that seals
+//! the wire token at rest (for example with systemd-creds or
+//! openssl).
 
 use crate::client::CliError;
 use agent_locksmith::argon2_helper;
