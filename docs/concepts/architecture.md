@@ -66,9 +66,14 @@ When an agent calls `POST /api/anthropic/v1/messages` with
 5. Explicit account admission:
      Missing selection → 403 tool_not_allowed; audit account_binding_missing.
      Use only this snapshot's selected binding, never the template.
-     Optional per-binding upstream method policy is read in that same snapshot.
-     Deny wins; unlisted/nonliteral methods return 403 method_not_allowed
-     before resolving credentials or dispatch. Absent policy is unrestricted.
+     Policy checks, in this order, both read in that same snapshot and both
+     before the rate limit, credential resolution or dispatch:
+     a. Optional route request policy (AGENT-412): method + canonical path
+        against allow/deny rules; deny wins. Outside it → 403
+        request_not_allowed; invalid stored policy → 503 request_policy_invalid.
+     b. Optional per-binding upstream method policy: deny wins;
+        unlisted/nonliteral methods → 403 method_not_allowed.
+     Absent policies are unrestricted.
      Unavailable selected source → 503; no upstream dispatch.
      For selected OAuth, require a nonempty session label and consistent
      metadata across bindings sharing that registration/label.
@@ -214,9 +219,19 @@ locksmith.db
 ├── audit               — every request + admin write
 ├── registrations       — kind-discriminated catalog (Phase E)
 ├── agent_credential_overrides — explicit per-agent selected source references
+├── binding_method_policies — optional upstream method policy per binding (ADR-0001)
+├── route_request_policies  — optional request policy per HTTP route (ADR-0006)
 ├── registrations_meta  — seed version + migration receipt/revision bookkeeping
 └── oauth_sessions      — sealed OAuth tokens (Phase F)
 ```
+
+Not yet documented here: `credential_secrets` (sealed stored credentials),
+`operational_logs`, `rate_limits`, `db_write_probe`, `integration_definitions`,
+the OAuth consent tables (`oauth_consent_attempts`, `oauth_consent_clients`),
+the route backend tables (`registration_backends`, `backend_bindings`,
+`route_switch_guard`), and the native MCP tables (`registration_instances`,
+`native_observations`, `native_reviews`, `native_grant_sets`,
+`native_tool_grants`).
 
 The audit table can also mirror to a JSONL file (rotating, size-capped)
 so the audit log survives volume recreation.
@@ -304,6 +319,49 @@ removes it. Existing routes have no policy after upgrade. No new process or
 network connection is involved. See [ADR-0001](../adr/0001-binding-method-policy.md)
 for the contract and tradeoffs. This scoped description is based on
 `agent-locksmith@031c742` plus the AGENT-339 change on this branch.
+
+## Route request policy (AGENT-412)
+
+A route seals one credential for every agent it serves, and some credentials
+can do far more than those agents need. The operator can fence such a route
+with an optional request policy: `allow` and `deny` rules, each a method set
+and a path pattern of literal segments, `*` (one segment) and a final `**`
+(the rest of the path). A request passes only if it matches an allow rule and
+no deny rule.
+
+Who owns what:
+
+- **The operator** sets, shows and clears the policy live, through
+  `locksmith tool|model request-policy` or
+  `/admin/operator/{tools,models}/{name}/request-policy` on the admin socket or
+  admin HTTPS. Each write replaces the whole policy and writes a
+  `request_policy_changed` audit row.
+- **The route** owns the policy, not a binding: it applies to every agent the
+  route admits, including bindings added later. It lives in
+  `route_request_policies` (migration 0030), one row per route, removed only by
+  a clear or by deleting the route. Route PUT, disable/enable, key rotation,
+  seed reload, backend switches and restarts keep it. Changing the route's
+  protocol away from `http` is refused (409 `request_policy_present`) until the
+  policy is cleared.
+- **The proxy** reads the policy in the admission snapshot (step 5a above) and
+  refuses with 403 `request_not_allowed`, a `request_policy_denied` security
+  audit row and an Info operational-log line, before the binding method policy,
+  the rate limit, credential resolution and dispatch. It never normalizes a
+  path: under a policy, a path with any character outside the RFC 3986
+  unreserved set (so anything percent-encoded), dot or empty segments or a
+  trailing slash, or a request with a method-override header, is refused. A stored policy that
+  no longer validates fails closed with 503 `request_policy_invalid`, and the
+  route drops out of discovery until the operator sets or clears it.
+- **Agents** see the policy as `request_policy` in `/tools` and `/models`. For
+  tool routes, the personalized `/skill` adds a "Request policy for
+  `<connection>`" subsection after the HTTP connections table: "Allowed
+  requests", plus "Refused requests" when there are deny rules.
+
+No new process, listener or network connection is involved. The fence sees
+only method and path, so it can't tell GraphQL reads from writes (all
+`POST /graphql`), and deny rules must end in `**` where the upstream accepts `/`
+inside a parameter. See [ADR-0006](../adr/0006-route-request-policy.md) for the
+contract, its limits and the alternatives considered.
 
 ## Slack workspace credential ingestion (AGENT-340)
 
