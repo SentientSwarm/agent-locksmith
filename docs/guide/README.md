@@ -21,6 +21,7 @@ those runs, so what you see is what the current release does.
 | 8 | [Day-two operations](08-operate.md) | rotate agent and operator tokens, back up and restore, revoke an agent |
 | 9 | [Deploy to an Incus edge](09-incus-edge.md) | render hardened units from a site file, lay out custody, start, upgrade and back out |
 | 10 | [Egress, inspection and rate limits](10-egress-inspection-limits.md) | choose an egress mode, run a classifier sidecar, flag and block requests, limit each agent |
+| 11 | [Restrict a route with a request policy](11-route-request-policy.md) | put a broad GitHub token behind a checks-only route, read check runs as an agent, see a write refused |
 
 Not yet covered here: upgrading an existing 2.x instance (see the
 [change notes](../changes/)) and running Locksmith as a native systemd
