@@ -177,11 +177,18 @@ pub fn activation(registration: &Registration, catalog: Option<&Catalog>) -> &'s
     }
 }
 impl HttpAdmission {
+    /// Listed in `/tools`, `/models` and the personalized `/skill`. A route
+    /// whose stored request policy is invalid fails every request closed
+    /// (AGENT-412 C10), so it is not advertised either.
     pub fn discoverable(&self, kind: Kind, catalog: &Catalog) -> bool {
         self.agent_active
             && self.grant.is_ok()
             && self.registration.kind == kind
             && activation(&self.registration, Some(catalog)) == "active"
+            && !matches!(
+                self.request_policy.as_deref(),
+                Some(crate::repo::route_policy::StoredRoutePolicy::Invalid)
+            )
     }
 }
 
@@ -240,7 +247,8 @@ mod tests {
         (dir, repo, identity)
     }
 
-    /// What native admission exposes, for comparing two reads.
+    /// What native admission and native discovery expose, for comparing two
+    /// reads.
     async fn native_view(
         repo: &RegistrationRepository,
         identity: &AgentIdentity,
@@ -259,8 +267,21 @@ mod tests {
         let catalog = Catalog::from_repo(repo).await.unwrap();
         let listed = list_public(repo, &catalog, Kind::Tool, Some(identity))
             .await
-            .unwrap();
+            .unwrap()
+            .into_iter()
+            .filter(|v| v["type"] == "mcp")
+            .collect();
         (view, listed)
+    }
+
+    async fn listed_names(repo: &RegistrationRepository, identity: &AgentIdentity) -> Vec<String> {
+        let catalog = Catalog::from_repo(repo).await.unwrap();
+        list_public(repo, &catalog, Kind::Tool, Some(identity))
+            .await
+            .unwrap()
+            .iter()
+            .map(|v| v["name"].as_str().unwrap().to_owned())
+            .collect()
     }
 
     /// AGENT-412 F-005: a stale `route_request_policies` row on a native MCP
@@ -299,6 +320,7 @@ mod tests {
             web[0].request_policy.as_deref(),
             Some(StoredRoutePolicy::Valid(_))
         ));
+        assert_eq!(listed_names(&repo, &identity).await, ["web", "native"]);
         sqlx::query("UPDATE route_request_policies SET policy = 'not json'")
             .execute(&repo.pool)
             .await
@@ -309,5 +331,8 @@ mod tests {
             Some(&StoredRoutePolicy::Invalid)
         );
         assert_eq!(native_view(&repo, &identity).await, before);
+        // AGENT-412 F-006 (C10): the HTTP route fails closed, so discovery
+        // stops advertising it.
+        assert_eq!(listed_names(&repo, &identity).await, ["native"]);
     }
 }

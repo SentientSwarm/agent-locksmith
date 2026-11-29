@@ -134,6 +134,10 @@ name = "broker_daemon_test"
 path = "tests/broker_daemon_test.rs"
 
 [[test]]
+name = "route_request_policy_daemon_test"
+path = "tests/route_request_policy_daemon_test.rs"
+
+[[test]]
 name = "build_identity_test"
 path = "tests/build_identity_test.rs"
 
