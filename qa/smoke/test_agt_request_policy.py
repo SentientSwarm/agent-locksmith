@@ -202,3 +202,53 @@ def test_request_policy_refuses_without_dispatch(rp):
             assert QUERY_SECRET not in text and a["token"] not in text
     finally:
         up.close()
+
+
+@case("SMK-AGT-104", area="AGT", kind="positive", covers=["agent.GET./tools", "agent.GET./skill"])
+def test_request_policy_is_vended_in_discovery(rp):
+    """An agent sees its route's policy in /tools and under the connection in the
+    personalized /skill; a route without one carries no request_policy key, and the
+    unauthenticated /skill names no route or rule (spec Choice C13, F-008)."""
+    from fakes.agt_support import enrol
+
+    t = rp
+    desc = "Read check runs; use a commit SHA | `ref`"
+    put_tool(t, "rp-vended", "https://api.github.example", "none", "--egress", "direct",
+             "--description", desc)
+    put_tool(t, "rp-unfenced", "https://api.github.example", "none", "--egress", "direct")
+    a = enrol(t, "qa-rp-vended", ["rp-vended", "rp-unfenced"],
+              {"rp-vended": ["--no-auth"], "rp-unfenced": ["--no-auth"]})
+    r = t.cli("tool", "request-policy", "rp-vended",
+              "--allow", "GET,HEAD /repos/example-org/*/commits/*/check-runs",
+              "--allow", "* /**", "--deny", "DELETE /**")
+    assert r.code == 0, r.err
+
+    tools = t.http("GET", "/tools", token=a["token"])
+    assert tools.status == 200, tools.text
+    entries = tools.json if isinstance(tools.json, list) else tools.json["tools"]
+    by_name = {e["name"]: e for e in entries}
+    assert by_name["rp-vended"]["request_policy"] == {
+        "allow": [
+            {"methods": ["GET", "HEAD"], "path": "/repos/example-org/*/commits/*/check-runs"},
+            {"methods": ["*"], "path": "/**"},
+        ],
+        "deny": [{"methods": ["DELETE"], "path": "/**"}],
+    }
+    assert "request_policy" not in by_name["rp-unfenced"]
+
+    skill = t.http("GET", "/skill", token=a["token"])
+    assert skill.status == 200, skill.text
+    personal = skill.text.split("## Personalized for", 1)[1]
+    section = personal.split("#### Request policy for `rp-vended`", 1)[1]
+    assert personal.index("#### HTTP connections") < personal.index("#### Request policy for `rp-vended`")
+    assert ("Allowed requests:\n\n- `GET,HEAD /repos/example-org/*/commits/*/check-runs`\n"
+            "- `* /**`\n") in section
+    assert "Refused requests:\n\n- `DELETE /**`\n" in section
+    assert "403 `request_not_allowed` before any upstream call" in section
+    assert "Read check runs; use a commit SHA &#124; &#96;ref&#96;" in personal
+    assert "Request policy for `rp-unfenced`" not in personal
+
+    anon = t.http("GET", "/skill")
+    assert anon.status == 200, anon.text
+    for leak in ("rp-vended", "Request policy for", "/repos/example-org/", desc):
+        assert leak not in anon.text, leak

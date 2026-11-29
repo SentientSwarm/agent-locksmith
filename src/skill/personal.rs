@@ -30,6 +30,9 @@ pub(super) fn render(identity: &AgentIdentity, listing: &[Value]) -> String {
         out.push_str("\n_No tools currently available to you._ No eligible active connection is visible. Ask your operator to inspect current grants, catalog activation and intended policy.\n");
     }
     table(&mut out, "HTTP connections", &http);
+    for value in listing {
+        request_policy(&mut out, value);
+    }
     table(&mut out, "Native MCP connections", &native);
     table(&mut out, "Opt-in compact MCP connections", &compact);
     if !compact.is_empty() {
@@ -115,6 +118,63 @@ fn table(out: &mut String, title: &str, entries: &[(&str, &str, &str)]) {
             code(path)
         ));
     }
+}
+
+/// AGENT-412 (C13): one subsection per HTTP connection that carries a route
+/// request policy in `/tools`, listing its rules as `METHODS PATH`.
+fn request_policy(out: &mut String, value: &Value) {
+    // Only entries the HTTP table listed (same test as `render`).
+    if value["type"].as_str() != Some("api")
+        || entry(value).is_none_or(|e| !e.2.starts_with("/api/"))
+    {
+        return;
+    }
+    let Some(name) = value["name"].as_str() else {
+        return;
+    };
+    let Some(policy) = value.get("request_policy").filter(|p| p.is_object()) else {
+        return;
+    };
+    let allow = rules(&policy["allow"]);
+    let deny = rules(&policy["deny"]);
+    if allow.is_empty() {
+        return; // `allow` is never empty in a valid policy; don't guess.
+    }
+    out.push_str(&format!(
+        "\n#### Request policy for `{}`\n\nAllowed requests:\n\n",
+        code(name)
+    ));
+    for rule in &allow {
+        out.push_str(&format!("- `{rule}`\n"));
+    }
+    if !deny.is_empty() {
+        out.push_str("\nRefused requests:\n\n");
+        for rule in &deny {
+            out.push_str(&format!("- `{rule}`\n"));
+        }
+    }
+    out.push_str("\nA request outside this policy returns 403 `request_not_allowed` before any upstream call.\n");
+}
+
+/// Render each `{methods, path}` rule as one escaped `METHODS PATH` line.
+fn rules(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|rules| {
+            rules
+                .iter()
+                .filter_map(|r| {
+                    let methods = r["methods"]
+                        .as_array()?
+                        .iter()
+                        .map(Value::as_str)
+                        .collect::<Option<Vec<_>>>()?
+                        .join(",");
+                    Some(code(&format!("{methods} {}", r["path"].as_str()?)))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn policy(values: Option<&[String]>, absent: &str) -> String {

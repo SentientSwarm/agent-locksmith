@@ -64,6 +64,8 @@ mod response_controls_size_test;
 mod response_controls_streaming_test;
 #[path = "revoke_cascade_test.rs"]
 mod revoke_cascade_test;
+#[path = "route_request_policy_discovery_test.rs"]
+mod route_request_policy_discovery_test;
 #[path = "route_request_policy_proxy_test.rs"]
 mod route_request_policy_proxy_test;
 #[path = "secret_backend_file_sealed_test.rs"]

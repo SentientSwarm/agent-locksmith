@@ -69,6 +69,19 @@ reference `/check` is text/plain; customer examples can return JSON. Legacy
 entries without descriptors need public API instructions. A connection name
 does not imply a chat endpoint. See [HTTP discovery](../agents/http-services.md).
 
+When an HTTP connection's route has a request policy, the personalized section
+adds a `#### Request policy for <connection>` subsection after the HTTP
+connections table. It lists `Allowed requests:` and, when the policy has deny
+rules, `Refused requests:`, one rule per line as `` `METHODS PATH` `` (methods
+comma-joined, for example `` `GET,HEAD /repos/acme/*/commits/*/check-runs` ``),
+followed by a sentence saying a request outside the policy returns 403
+`request_not_allowed` before any upstream call. The rules come from the same
+`request_policy` field `/tools` carries, so they match what Locksmith enforces.
+Rule text is escaped like other display data. A route whose stored policy no
+longer validates is left out of discovery and `/skill` (its requests fail with
+503 `request_policy_invalid`). The unauthenticated `/skill` names no route or
+rule.
+
 Personalized HTTP repair commands contain the caller's actual public ID:
 
 ```sh

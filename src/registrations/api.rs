@@ -80,6 +80,15 @@ pub async fn list_public(
             {
                 value["http_service"] = json!(service);
             }
+            // AGENT-412 (C13): a route's request policy is what the agent may
+            // call, vended from the same snapshot enforcement reads. Only http
+            // rows carry one; an Invalid policy was already left out by
+            // `discoverable` (C10).
+            if let Some(crate::repo::route_policy::StoredRoutePolicy::Valid(p)) =
+                r.request_policy.as_deref()
+            {
+                value["request_policy"] = json!({ "allow": p.allow, "deny": p.deny });
+            }
             value
         })
         .collect())

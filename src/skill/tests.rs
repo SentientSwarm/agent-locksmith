@@ -194,3 +194,76 @@ fn repair_commands_preserve_generated_public_id_underscores() {
     assert!(body.contains("locksmith agent credentials list generated_id_123"));
     assert!(!body.contains("generated&#95;"));
 }
+
+// AGENT-412 (F-008, C13): a route request policy in /tools renders under the
+// HTTP table as one `METHODS PATH` line per rule.
+fn with_policy(name: &str, description: &str, policy: Value) -> Value {
+    json!({"name":name,"description":description,"type":"api","path":format!("/api/{name}"),"request_policy":policy})
+}
+
+#[test]
+fn request_policy_renders_allowed_and_refused_lists_after_the_http_table() {
+    let id = ident_with("agent", Some(&["checks", "main"]), None);
+    let listing = [
+        with_policy(
+            "checks",
+            "Check runs",
+            json!({"allow":[{"methods":["GET","HEAD"],"path":"/repos/acme/*/commits/*/check-runs"}],"deny":[]}),
+        ),
+        with_policy(
+            "main",
+            "Main",
+            json!({"allow":[{"methods":["*"],"path":"/**"}],"deny":[{"methods":["DELETE"],"path":"/**"},{"methods":["*"],"path":"/repos/*/*/hooks/**"}]}),
+        ),
+        json!({"name":"plain","description":"No policy","type":"api","path":"/api/plain"}),
+    ];
+    let s = render_authenticated(&id, &listing);
+    let personal = s.split("## Personalized for").nth(1).unwrap();
+    let table = personal.find("#### HTTP connections").unwrap();
+    let checks = personal.find("#### Request policy for `checks`").unwrap();
+    assert!(table < checks);
+    let checks_section =
+        &personal[checks..personal.find("#### Request policy for `main`").unwrap()];
+    assert!(
+        checks_section
+            .contains("Allowed requests:\n\n- `GET,HEAD /repos/acme/*/commits/*/check-runs`\n")
+    );
+    assert!(
+        !checks_section.contains("Refused requests"),
+        "empty deny lists nothing"
+    );
+    assert!(checks_section.contains("403 `request_not_allowed` before any upstream call"));
+    assert!(personal.contains("- `* /**`\n"));
+    assert!(personal.contains("Refused requests:\n\n- `DELETE /**`\n- `* /repos/*/*/hooks/**`\n"));
+    assert!(!personal.contains("Request policy for `plain`"));
+}
+
+#[test]
+fn request_policy_text_cannot_add_markdown_structure() {
+    let id = ident_with("agent", Some(&["odd|name"]), None);
+    let listing = [with_policy(
+        "odd|name",
+        "desc`\n| x |",
+        json!({"allow":[{"methods":["GET`"],"path":"/a|b\n```\n# h"}],"deny":[{"methods":["GET"],"path":"/x`y"}]}),
+    )];
+    let s = render_authenticated(&id, &listing);
+    let personal = s.split("## Personalized for").nth(1).unwrap();
+    for forbidden in ["a|b", "\n```\n# h", "GET`", "x`y", "desc`", "\n| x |"] {
+        assert!(!personal.contains(forbidden), "{forbidden}");
+    }
+    assert!(personal.contains("Request policy for `odd&#124;name`"));
+    assert!(personal.contains("- `GET&#96; /a&#124;b &#96;&#96;&#96; # h`\n"));
+    assert!(personal.contains("- `GET /x&#96;y`\n"));
+}
+
+#[test]
+fn request_policy_is_skipped_for_native_or_pathless_entries() {
+    let id = ident_with("agent", None, None);
+    let policy = json!({"allow":[{"methods":["GET"],"path":"/x"}]});
+    let listing = [
+        json!({"name":"nat","type":"mcp","path":"/mcp/nat","request_policy":policy}),
+        json!({"name":"nopath","type":"api","request_policy":policy}),
+    ];
+    let personal = render_authenticated(&id, &listing);
+    assert!(!personal.contains("Request policy for"));
+}
