@@ -60,5 +60,7 @@ mod route_backend_followups_test;
 mod route_backend_switch_test;
 #[path = "route_profile_test.rs"]
 mod route_profile_test;
+#[path = "route_request_policy_api_test.rs"]
+mod route_request_policy_api_test;
 #[path = "route_request_policy_store_test.rs"]
 mod route_request_policy_store_test;

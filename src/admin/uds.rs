@@ -274,6 +274,21 @@ pub fn build_router(state: UdsState) -> Router {
             "/agents/{public_id}/credentials/{registration}",
             axum::routing::put(op_set_agent_credential).delete(op_unset_agent_credential),
         )
+        // AGENT-412 (spec Choices C15) — route request policies. Operator
+        // state, not the registrations sub-router's: the writes audit as the
+        // operator, like the binding method policy above.
+        .route(
+            "/tools/{name}/request-policy",
+            get(super::request_policy::get_tool)
+                .put(super::request_policy::put_tool)
+                .delete(super::request_policy::delete_tool),
+        )
+        .route(
+            "/models/{name}/request-policy",
+            get(super::request_policy::get_model)
+                .put(super::request_policy::put_model)
+                .delete(super::request_policy::delete_model),
+        )
         .route(
             "/agents/{public_id}/credentials/{registration}/method-policy",
             axum::routing::put(super::method_policy::set).delete(super::method_policy::clear),

@@ -141,6 +141,77 @@ routes:
   - invalid_credential
   - agent_not_found
   - grant_target_invalid
+- id: admin.PUT./admin/operator/tools/{name}/request-policy
+  listener: admin
+  method: PUT
+  path: /admin/operator/tools/{name}/request-policy
+  source:
+    file: src/admin/uds.rs
+    route: /tools/{name}/request-policy
+  refusals:
+  - invalid_credential
+  - invalid_request_policy
+  - unknown_name
+  - wrong_kind
+  - request_policy_unsupported
+- id: admin.GET./admin/operator/tools/{name}/request-policy
+  listener: admin
+  method: GET
+  path: /admin/operator/tools/{name}/request-policy
+  source:
+    file: src/admin/uds.rs
+    route: /tools/{name}/request-policy
+  refusals:
+  - invalid_credential
+  - unknown_name
+  - wrong_kind
+  - request_policy_unsupported
+- id: admin.DELETE./admin/operator/tools/{name}/request-policy
+  listener: admin
+  method: DELETE
+  path: /admin/operator/tools/{name}/request-policy
+  source:
+    file: src/admin/uds.rs
+    route: /tools/{name}/request-policy
+  refusals:
+  - invalid_credential
+  - unknown_name
+  - wrong_kind
+  - request_policy_unsupported
+- id: admin.PUT./admin/operator/models/{name}/request-policy
+  listener: admin
+  method: PUT
+  path: /admin/operator/models/{name}/request-policy
+  source:
+    file: src/admin/uds.rs
+    route: /models/{name}/request-policy
+  refusals:
+  - invalid_credential
+  - invalid_request_policy
+  - unknown_name
+  - wrong_kind
+- id: admin.GET./admin/operator/models/{name}/request-policy
+  listener: admin
+  method: GET
+  path: /admin/operator/models/{name}/request-policy
+  source:
+    file: src/admin/uds.rs
+    route: /models/{name}/request-policy
+  refusals:
+  - invalid_credential
+  - unknown_name
+  - wrong_kind
+- id: admin.DELETE./admin/operator/models/{name}/request-policy
+  listener: admin
+  method: DELETE
+  path: /admin/operator/models/{name}/request-policy
+  source:
+    file: src/admin/uds.rs
+    route: /models/{name}/request-policy
+  refusals:
+  - invalid_credential
+  - unknown_name
+  - wrong_kind
 - id: admin.PUT./admin/operator/agents/{public_id}/credentials/{registration}/credential
   listener: admin
   method: PUT

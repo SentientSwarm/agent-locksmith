@@ -1,0 +1,99 @@
+"""AGENT-412: route request policies (spec Choices C15).
+
+Real daemon + admin socket. F-003 covers the operator API
+(PUT/GET/DELETE /admin/operator/{tools,models}/{name}/request-policy);
+nothing reaches an upstream here, so no recording upstream is needed yet.
+"""
+import pytest
+
+from fakes.agt_support import audit, put_tool
+from fakes.cat_uds import uds
+
+case = pytest.mark.case
+ROUTES = {
+    kind: {m: f"admin.{m}./admin/operator/{kind}/{{name}}/request-policy" for m in ("PUT", "GET", "DELETE")}
+    for kind in ("tools", "models")
+}
+ALL = [eid for kind in ROUTES.values() for eid in kind.values()]
+CHECKS = {"allow": [{"methods": ["GET", "HEAD"], "path": "/repos/example-org/*/commits/*/check-runs"}]}
+ECHO = {**CHECKS, "deny": []}
+
+
+@pytest.fixture(scope="module")
+def rp(target_factory):
+    t = target_factory(label="agt-request-policy")
+    put_tool(t, "rp-checks", "https://api.github.example", "none", "--egress", "direct")
+    model = t.cli("model", "put", "rp-model", "--upstream", "https://m.example", "--auth", "none")
+    assert model.code == 0, model.err
+    r = uds(t, "PUT", "/admin/operator/infra/rp-infra",
+            {"upstream": "https://scanner.example", "auth": {"kind": "none"}, "egress": "direct"})
+    assert r.status == 200, r.text
+    r = uds(t, "PUT", "/admin/operator/tools/rp-native",
+            {"upstream": "https://example.com/mcp", "auth": {"kind": "none"}, "egress": "direct",
+             "protocol": "mcp_streamable_http", "mcp": {"protocol_version": "2025-11-25"}})
+    assert r.status == 200, r.text
+    yield t
+
+
+def path(kind, name):
+    return f"/admin/operator/{kind}/{name}/request-policy"
+
+
+@case("SMK-AGT-100", area="AGT", kind="positive", covers=ALL)
+def test_request_policy_set_show_clear(rp):
+    """Operators set, show and clear a route's policy live, and each write is audited."""
+    t = rp
+    for kind, name in (("tools", "rp-checks"), ("models", "rp-model")):
+        r = uds(t, "PUT", path(kind, name), CHECKS)
+        assert r.status == 200, r.text
+        assert r.json == {"registration": name, "request_policy": ECHO}
+        r = uds(t, "GET", path(kind, name))
+        assert r.status == 200 and r.json["request_policy"] == ECHO, r.text
+        r = uds(t, "DELETE", path(kind, name))
+        assert r.status == 200 and r.json == {"registration": name, "request_policy": None}, r.text
+        r = uds(t, "GET", path(kind, name))
+        assert r.status == 200 and r.json["request_policy"] is None, r.text
+        changes = audit(t, name, "request_policy_changed")
+        assert len(changes) == 2, changes
+        assert all(c["decision"] == "allowed" for c in changes)
+
+
+@case("SMK-AGT-101", area="AGT", kind="refusal", covers=ALL,
+      codes=["invalid_credential", "invalid_request_policy", "unknown_name", "wrong_kind",
+             "request_policy_unsupported"])
+def test_request_policy_admin_refusals(rp):
+    """Refused writes store nothing; those that found the route are audited as denied."""
+    t = rp
+    bad = [
+        {"allow": []},
+        {"allow": [{"methods": ["TRACE"], "path": "/x"}]},
+        {"allow": [{"methods": ["GET"], "path": "/repos/../x"}]},
+        {"allow": [{"methods": ["GET"], "path": "/repos/%2e"}]},
+        {"allow": [{"methods": ["GET"], "path": "/repos/**/x"}]},
+        {"allow": [{"methods": ["GET"], "path": "/x"}], "extra": True},
+        "not json",
+    ]
+    for kind, name in (("tools", "rp-checks"), ("models", "rp-model")):
+        for body in bad:
+            r = uds(t, "PUT", path(kind, name), body)
+            assert r.status == 400 and r.code == "invalid_request_policy", (body, r.text)
+        assert uds(t, "GET", path(kind, name)).json["request_policy"] is None
+        for method in ("PUT", "GET", "DELETE"):
+            r = uds(t, method, path(kind, name), CHECKS if method == "PUT" else None, token="lk_nope.nope")
+            assert r.status == 401 and r.code == "invalid_credential", r.text
+            r = uds(t, method, path(kind, "rp-missing"), CHECKS if method == "PUT" else None)
+            assert r.status == 404 and r.code == "unknown_name", r.text
+    wrong = [("tools", "rp-model"), ("models", "rp-checks"), ("tools", "rp-infra"), ("models", "rp-infra")]
+    for kind, name in wrong:
+        for method in ("PUT", "GET", "DELETE"):
+            r = uds(t, method, path(kind, name), CHECKS if method == "PUT" else None)
+            assert r.status == 409 and r.code == "wrong_kind", (kind, name, method, r.text)
+    for method in ("PUT", "GET", "DELETE"):
+        r = uds(t, method, path("tools", "rp-native"), CHECKS if method == "PUT" else None)
+        assert r.status == 400 and r.code == "request_policy_unsupported", r.text
+    denied = audit(t, "rp-checks", "request_policy_changed")
+    denied = [d for d in denied if d["decision"] == "denied"]
+    # 7 invalid bodies + PUT and DELETE under /models.
+    assert len(denied) == len(bad) + 2, denied
+    native = audit(t, "rp-native", "request_policy_changed")
+    assert [d["decision"] for d in native] == ["denied", "denied"]
