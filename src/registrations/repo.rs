@@ -472,6 +472,11 @@ fn map_sqlx_err(e: sqlx::Error) -> RegistrationError {
         .is_some_and(|e| e.message() == "definition_pending")
     {
         RegistrationError::DefinitionPending
+    } else if e
+        .as_database_error()
+        .is_some_and(|e| e.message() == "request_policy_present")
+    {
+        RegistrationError::RequestPolicyPresent
     } else {
         RegistrationError::Backend(format!("sqlx: {e}"))
     }

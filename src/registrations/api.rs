@@ -231,6 +231,9 @@ fn registration_status_code(err: &RegistrationError) -> (StatusCode, &'static st
         RegistrationError::BrokerKeyChanged => {
             (StatusCode::CONFLICT, "conflict", "broker_key_changed")
         }
+        RegistrationError::RequestPolicyPresent => {
+            (StatusCode::CONFLICT, "conflict", "request_policy_present")
+        }
         RegistrationError::NameInUse { .. } => (StatusCode::CONFLICT, "conflict", "name_in_use"),
         RegistrationError::WrongKind { .. } => (StatusCode::CONFLICT, "conflict", "wrong_kind"),
         RegistrationError::ReservedName => {

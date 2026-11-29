@@ -100,6 +100,13 @@ pub enum RegistrationError {
     #[error("the broker's key or destination changed; re-read and retry")]
     BrokerKeyChanged,
 
+    /// AGENT-412 (spec Choices C11) — a route PUT that would move an HTTP
+    /// route holding a request policy to another protocol. Raised by the
+    /// migration 0030 trigger. Wire: 409 conflict / `request_policy_present`;
+    /// clear the policy first.
+    #[error("the route has a request policy; clear it before changing the protocol")]
+    RequestPolicyPresent,
+
     /// Cross-kind name reuse — `name` is already registered under a
     /// different kind. Wire: 409 conflict / `name_in_use`.
     #[error("name in use (existing kind: {existing_kind})")]
