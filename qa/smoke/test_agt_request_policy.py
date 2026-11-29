@@ -5,7 +5,8 @@ Real daemon + admin socket. F-003 covers the operator API
 F-004 the CLI, F-005 enforcement on /api/<route> against a recording
 upstream (SMK-AGT-103), F-008 discovery (SMK-AGT-104), and F-009 the route
 PUT protocol-change refusal (SMK-AGT-105) and the fail-closed invalid stored
-policy (SMK-AGT-106).
+policy (SMK-AGT-106), and F-010 the read-only GitHub checks route against the
+local stub in fakes/github_checks.py (SMK-AGT-107).
 """
 import time
 
@@ -330,3 +331,122 @@ def test_invalid_stored_policy_fails_closed(target_factory):
         assert up.count() == sent + 1
     finally:
         up.close()
+
+
+# F-010: the read-only GitHub checks route (spec Choice C16). Synthetic, never a real
+# token; it deliberately doesn't start with ghp_. Stub records hold it and stay in memory.
+CHECKS_TOKEN = "synthetic-classic-checks-token-agt107-0001"
+CHECKS_ROUTE = "github-checks-example-org"
+CHECKS_DESC = ("Read-only GitHub check runs and suites for example-org. Use a full commit SHA: "
+               "list check-runs for the commit, then read annotations of the failing run.")
+C16 = [
+    "/repos/example-org/*/commits/*/check-runs",
+    "/repos/example-org/*/commits/*/check-suites",
+    "/repos/example-org/*/check-runs/*",
+    "/repos/example-org/*/check-runs/*/annotations",
+    "/repos/example-org/*/check-suites/*",
+    "/repos/example-org/*/check-suites/*/check-runs",
+]
+
+
+@case("SMK-AGT-107", area="AGT", kind="refusal",
+      covers=[API[0], "cli.tool.put", "cli.tool.set-key", "cli.tool.request-policy",
+              "cli.agent.set-credential", "agent.GET./tools", "agent.GET./skill"],
+      codes=["request_not_allowed"])
+def test_github_checks_route(target_factory):
+    """An agent finds the failing check through a read-only checks route sealed with a
+    classic-style token, and every other GitHub call is refused before dispatch (F-010)."""
+    from fakes import github_checks as gh
+    from fakes.agt_support import enrol, sealing_key
+
+    stub = gh.GithubChecks()
+    t = target_factory(label="agt-github-checks", upstream=False,
+                       env={"LOCKSMITH_CREDENTIAL_SEALING_KEY": sealing_key()})
+    t.canaries.add(CHECKS_TOKEN, "github-checks-synthetic-token")
+    cli_out = []
+    try:
+        r = t.cli("tool", "put", CHECKS_ROUTE, "--upstream", stub.url, "--auth", "none", "--broker",
+                  "--no-identity-header", "--egress", "direct", "--description", CHECKS_DESC)
+        assert r.code == 0, r.err
+        r = t.cli("tool", "set-key", CHECKS_ROUTE, stdin=CHECKS_TOKEN)
+        assert r.code == 0, r.err
+        cli_out.append(r.out + r.err)
+        allow = [a for p in C16 for a in ("--allow", f"GET,HEAD {p}")]
+        r = t.cli("tool", "request-policy", CHECKS_ROUTE, *allow)
+        assert r.code == 0, r.err
+        cli_out.append(r.out + r.err)
+        assert r.json["request_policy"] == {
+            "allow": [{"methods": ["GET", "HEAD"], "path": p} for p in C16], "deny": []}
+        a = enrol(t, "qa-checks-reader", [CHECKS_ROUTE], {CHECKS_ROUTE: ["--broker"]})
+        base = f"/api/{CHECKS_ROUTE}/repos/{gh.OWNER}/{gh.REPO}"
+
+        def through(method, path, headers=None):
+            sent = stub.count()
+            res = t.http(method, path if path.startswith("/api/") else base + path,
+                         token=a["token"], headers=headers)
+            return res, stub.count() - sent
+
+        # The agent finds the failing check and why, through Locksmith alone.
+        res, n = through("GET", f"/commits/{gh.SHA}/check-runs")
+        assert res.status == 200 and n == 1, res.text
+        runs = res.json["check_runs"]
+        assert {r["app"]["slug"] for r in runs} == {"github-actions", "example-code-health"}
+        failing = [r for r in runs if r["conclusion"] == "failure"]
+        assert len(failing) == 1, runs
+        res, n = through("GET", f"/check-runs/{failing[0]['id']}/annotations")
+        assert res.status == 200 and n == 1, res.text
+        assert res.json[0]["title"] == "Function too complex"
+        suite = failing[0]["check_suite"]["id"]
+        for p in (f"/commits/{gh.SHA}/check-suites", f"/check-runs/{failing[0]['id']}",
+                  f"/check-suites/{suite}", f"/check-suites/{suite}/check-runs"):
+            res, n = through("GET", p)
+            assert res.status == 200 and n == 1, (p, res.text)
+        res, n = through("HEAD", f"/check-suites/{suite}")
+        assert res.status == 200 and n == 1
+        hits = stub.records[:]
+        assert len(hits) == 7
+        assert all(h.header("authorization") == f"Bearer {CHECKS_TOKEN}" for h in hits)
+        assert all(h.header("x-locksmith-agent") is None for h in hits)
+
+        # Everything else is refused before dispatch.
+        other = f"/api/{CHECKS_ROUTE}/repos/other-org/{gh.REPO}/commits/{gh.SHA}/check-runs"
+        refused = [
+            ("POST", "/issues/1/comments", None, "not_allowed"),
+            ("GET", "/issues", None, "not_allowed"),
+            ("GET", other, None, "not_allowed"),
+            ("POST", f"/check-runs/{failing[0]['id']}/rerequest", None, "not_allowed"),
+            ("POST", f"/api/{CHECKS_ROUTE}/graphql", None, "not_allowed"),
+            ("GET", f"/api/{CHECKS_ROUTE}/repos/{gh.OWNER}/{gh.REPO}%2Fx/commits/{gh.SHA}/check-runs",
+             None, "path_not_canonical"),
+            ("GET", f"/commits/{gh.SHA}/check-runs", {"X-HTTP-Method-Override": "POST"},
+             "method_override_header"),
+        ]
+        for method, p, headers, _ in refused:
+            res, n = through(method, p, headers)
+            assert res.status == 403 and res.code == "request_not_allowed", (method, p, res.text)
+            assert n == 0, (method, p)
+        rows = audit(t, CHECKS_ROUTE, "request_policy_denied")
+        assert sorted(r["details"]["reason"] for r in rows) == sorted(c[3] for c in refused), rows
+
+        # The agent learns the route from Locksmith: description and policy.
+        tools = t.http("GET", "/tools", token=a["token"])
+        entries = tools.json if isinstance(tools.json, list) else tools.json["tools"]
+        entry = {e["name"]: e for e in entries}[CHECKS_ROUTE]
+        assert entry["description"] == CHECKS_DESC
+        assert entry["request_policy"] == {
+            "allow": [{"methods": ["GET", "HEAD"], "path": p} for p in C16], "deny": []}
+        skill = t.http("GET", "/skill", token=a["token"]).text
+        section = skill.split(f"#### Request policy for `{CHECKS_ROUTE}`", 1)[1]
+        for p in C16:
+            assert f"- `GET,HEAD {p}`\n" in section, p
+
+        # The token never leaves custody: audit, operational logs and CLI output.
+        logs = uds(t, "GET", "/admin/operator/logs?limit=1000")
+        assert logs.status == 200, logs.text
+        shown = t.cli("tool", "get", CHECKS_ROUTE)
+        cli_out.append(shown.out + shown.err)
+        everything = [str(audit(t, CHECKS_ROUTE, limit=200)), logs.text, *cli_out, t.log_text()]
+        for text in everything:
+            assert CHECKS_TOKEN not in text
+    finally:
+        stub.close()
