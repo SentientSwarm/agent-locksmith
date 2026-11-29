@@ -2,8 +2,10 @@
 
 Real daemon + admin socket. F-003 covers the operator API
 (PUT/GET/DELETE /admin/operator/{tools,models}/{name}/request-policy),
-F-004 the CLI, and F-005 enforcement on /api/<route> against a recording
-upstream (SMK-AGT-103).
+F-004 the CLI, F-005 enforcement on /api/<route> against a recording
+upstream (SMK-AGT-103), F-008 discovery (SMK-AGT-104), and F-009 the route
+PUT protocol-change refusal (SMK-AGT-105) and the fail-closed invalid stored
+policy (SMK-AGT-106).
 """
 import time
 
@@ -252,3 +254,79 @@ def test_request_policy_is_vended_in_discovery(rp):
     assert anon.status == 200, anon.text
     for leak in ("rp-vended", "Request policy for", "/repos/example-org/", desc):
         assert leak not in anon.text, leak
+
+
+@case("SMK-AGT-105", area="AGT", kind="refusal", covers=["admin.PUT./admin/operator/tools/{name}"],
+      codes=["request_policy_present"])
+def test_route_put_refuses_protocol_change_while_a_policy_exists(rp):
+    """A tool route that holds a policy can't become a native route: 409
+    request_policy_present, nothing changes, and it works once cleared (spec Choice C11).
+    A model can never be native (invalid_mcp is checked first), so the model PUT
+    can't return the code; its policy survives the refused PUT all the same."""
+    t = rp
+    native = {"upstream": "https://example.com/mcp", "auth": {"kind": "none"}, "egress": "direct",
+              "protocol": "mcp_streamable_http", "mcp": {"protocol_version": "2025-11-25"}}
+    put_tool(t, "rp-present", "https://api.github.example", "none", "--egress", "direct")
+    model = t.cli("model", "put", "rp-present-model", "--upstream", "https://m.example", "--auth", "none")
+    assert model.code == 0, model.err
+    for kind, name, code in (("tools", "rp-present", "request_policy_present"),
+                             ("models", "rp-present-model", "invalid_mcp")):
+        r = uds(t, "PUT", path(kind, name), CHECKS)
+        assert r.status == 200, r.text
+        r = uds(t, "PUT", f"/admin/operator/{kind}/{name}", native)
+        assert r.status in (400, 409) and r.code == code, (kind, r.text)
+        got = uds(t, "GET", f"/admin/operator/{kind}/{name}")
+        assert got.status == 200, got.text
+        assert got.json.get("protocol", "http") == "http", got.text
+        assert got.json["upstream"] != native["upstream"], got.text
+        assert uds(t, "GET", path(kind, name)).json["request_policy"] == ECHO
+    assert uds(t, "PUT", "/admin/operator/tools/rp-present", native).code == "request_policy_present"
+    # Cleared, the same change goes through.
+    assert uds(t, "DELETE", path("tools", "rp-present")).status == 200
+    r = uds(t, "PUT", "/admin/operator/tools/rp-present", native)
+    assert r.status == 200, r.text
+
+
+@case("SMK-AGT-106", area="AGT", kind="refusal", covers=API, codes=["request_policy_invalid"])
+def test_invalid_stored_policy_fails_closed(target_factory):
+    """A stored policy that no longer validates fails every request closed with
+    503 request_policy_invalid and sends nothing upstream; the operator sees it and
+    can clear it (spec Choice C10, F-006)."""
+    import sqlite3
+
+    from fakes.agt_support import enrol
+    from fakes.agt_upstream import Upstream
+
+    t = target_factory(label="agt-request-policy-invalid")
+    up = Upstream()
+    try:
+        put_tool(t, "rp-broken", up.url, "none", "--egress", "direct")
+        a = enrol(t, "qa-rp-broken", ["rp-broken"], {"rp-broken": ["--no-auth"]})
+        assert uds(t, "PUT", path("tools", "rp-broken"), CHECKS).status == 200
+        t.stop()
+        db = sqlite3.connect(str(t.work / "locksmith.db"))
+        try:
+            with db:
+                n = db.execute("UPDATE route_request_policies SET policy = ? WHERE registration = ?",
+                               ('{"allow":[{"methods":["TRACE"],"path":"/x"}]}', "rp-broken")).rowcount
+            assert n == 1
+        finally:
+            db.close()
+        t.start_daemon()
+        for method, p in (("GET", "/repos/example-org/r/commits/s/check-runs"), ("GET", ""), ("GET", "/")):
+            sent = up.count()
+            r = t.http(method, f"/api/rp-broken{p}", token=a["token"])
+            assert r.status == 503 and r.code == "request_policy_invalid", (p, r.text)
+            assert r.json["error"]["type"] == "availability_error"
+            assert up.count() == sent, p
+        rows = audit(t, "rp-broken")
+        assert sum(1 for r in rows if (r.get("details") or {}).get("cause") == "request_policy_invalid") == 3, rows
+        shown = uds(t, "GET", path("tools", "rp-broken"))
+        assert shown.status == 200 and shown.json["request_policy"] is None, shown.text
+        assert shown.json["request_policy_invalid"] is True
+        assert uds(t, "DELETE", path("tools", "rp-broken")).status == 200
+        sent = up.count()
+        assert t.http("GET", "/api/rp-broken/x", token=a["token"]).status == 200
+        assert up.count() == sent + 1
+    finally:
+        up.close()
