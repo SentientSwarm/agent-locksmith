@@ -97,3 +97,40 @@ def test_request_policy_admin_refusals(rp):
     assert len(denied) == len(bad) + 2, denied
     native = audit(t, "rp-native", "request_policy_changed")
     assert [d["decision"] for d in native] == ["denied", "denied"]
+
+
+CLI = ["cli.tool.request-policy", "cli.model.request-policy"]
+CHECKS_RULE = "GET,HEAD /repos/example-org/*/commits/*/check-runs"
+
+
+@case("SMK-AGT-102", area="AGT", kind="positive", covers=CLI)
+def test_request_policy_cli(rp):
+    """`locksmith {tool,model} request-policy` sets, shows and clears; bad rules send nothing."""
+    t = rp
+    put_tool(t, "rp-cli-tool", "https://api.github.example", "none", "--egress", "direct")
+    model = t.cli("model", "put", "rp-cli-model", "--upstream", "https://m.example", "--auth", "none")
+    assert model.code == 0, model.err
+    for kind, name in (("tool", "rp-cli-tool"), ("model", "rp-cli-model")):
+        r = t.cli(kind, "request-policy", name, "--allow", CHECKS_RULE,
+                  "--allow", "GET /repos/example-org/*/check-runs/*", "--deny", "* /repos/*/*/hooks/**")
+        assert r.code == 0, r.err
+        assert r.json["registration"] == name
+        policy = r.json["request_policy"]
+        assert policy["allow"][0] == {"methods": ["GET", "HEAD"],
+                                      "path": "/repos/example-org/*/commits/*/check-runs"}
+        assert policy["deny"] == [{"methods": ["*"], "path": "/repos/*/*/hooks/**"}]
+        r = t.cli(kind, "request-policy", name, "--show")
+        assert r.code == 0 and r.json["request_policy"] == policy, r.err
+        # A malformed rule is a usage error that names the rule; nothing is sent.
+        r = t.cli(kind, "request-policy", name, "--allow", "GET/repos/x")
+        assert r.code == 2 and "GET/repos/x" in r.err, r.err
+        # A daemon refusal exits 1 with the code.
+        r = t.cli(kind, "request-policy", name, "--allow", "GET /repos/../x")
+        assert r.code == 1 and r.error_code == "invalid_request_policy", r.err
+        assert t.cli(kind, "request-policy", name, "--show").json["request_policy"] == policy
+        r = t.cli(kind, "request-policy", name, "--clear")
+        assert r.code == 0 and r.json == {"registration": name, "request_policy": None}, r.err
+        assert t.cli(kind, "request-policy", name, "--show").json["request_policy"] is None
+        # Set, refused, clear: the usage error never reached the daemon.
+        changes = audit(t, name, "request_policy_changed")
+        assert [c["decision"] for c in changes] == ["allowed", "denied", "allowed"], changes

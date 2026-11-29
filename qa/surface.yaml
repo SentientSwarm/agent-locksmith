@@ -1320,6 +1320,8 @@ cli:
   command: model list
 - id: cli.model.put
   command: model put
+- id: cli.model.request-policy
+  command: model request-policy
 - id: cli.model.set-key
   command: model set-key
 - id: cli.mtls.crl-status
@@ -1384,6 +1386,8 @@ cli:
   command: tool mcp show
 - id: cli.tool.put
   command: tool put
+- id: cli.tool.request-policy
+  command: tool request-policy
 - id: cli.tool.set-key
   command: tool set-key
 - id: cli.route.backend.delete

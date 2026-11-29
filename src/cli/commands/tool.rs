@@ -8,7 +8,7 @@
 use clap::Subcommand;
 
 use crate::client::{CliClient, CliError};
-use crate::commands::registration::{self, CliKind, PutOpts};
+use crate::commands::registration::{self, CliKind, PutOpts, RequestPolicyOpts};
 use crate::output::Format;
 
 #[derive(Subcommand)]
@@ -50,6 +50,14 @@ pub enum ToolCmd {
         #[command(flatten)]
         opts: Box<PutOpts>,
     },
+    /// Set (--allow, optional --deny), show (--show) or clear (--clear) the
+    /// route's request policy: which methods and paths agents may call.
+    RequestPolicy {
+        /// Registration name.
+        name: String,
+        #[command(flatten)]
+        opts: RequestPolicyOpts,
+    },
     /// Seal the route's own key (a broker key) read from stdin.
     SetKey {
         /// Registration name.
@@ -84,6 +92,9 @@ pub async fn run(client: &CliClient, format: Format, cmd: ToolCmd) -> Result<(),
         }
         ToolCmd::List => registration::do_list(client, format, CliKind::Tool).await,
         ToolCmd::Get { name } => registration::do_get(client, format, CliKind::Tool, &name).await,
+        ToolCmd::RequestPolicy { name, opts } => {
+            registration::do_request_policy(client, format, CliKind::Tool, &name, opts).await
+        }
         ToolCmd::SetKey { name, header } => {
             registration::do_set_key(client, format, CliKind::Tool, &name, header).await
         }

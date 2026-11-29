@@ -370,3 +370,193 @@ fn audit_filter_accepts_hyphen_prefixed_public_id() {
         serde_json::json!([])
     );
 }
+
+/// AGENT-412 F-004: `locksmith {tool,model} request-policy` sets, shows and
+/// clears a route's request policy against a real daemon.
+fn op(f: &E2eFixture, args: &[&str]) -> std::process::Output {
+    let mut c = cli(&f.socket_path);
+    c.env("LOCKSMITH_OP_TOKEN", &f.op_token_wire).args(args);
+    c.output().expect("CLI runs")
+}
+
+fn op_json(f: &E2eFixture, args: &[&str]) -> Value {
+    let out = run({
+        let mut c = cli(&f.socket_path);
+        c.env("LOCKSMITH_OP_TOKEN", &f.op_token_wire).args(args);
+        c
+    });
+    assert!(out.status.success(), "{args:?} exits 0");
+    serde_json::from_slice(&out.stdout).expect("json output")
+}
+
+fn policy_events(f: &E2eFixture) -> usize {
+    op_json(f, &["audit", "query", "--limit", "500"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["event"] == "request_policy_changed")
+        .count()
+}
+
+#[test]
+fn request_policy_set_show_clear_via_cli() {
+    let f = start_daemon();
+    for (kind, name) in [("tool", "gh-checks"), ("model", "llm")] {
+        op_json(
+            &f,
+            &[
+                kind,
+                "put",
+                name,
+                "--upstream",
+                "http://127.0.0.1:9/",
+                "--auth",
+                "none",
+                "--egress",
+                "direct",
+            ],
+        );
+    }
+
+    let set = op_json(
+        &f,
+        &[
+            "tool",
+            "request-policy",
+            "gh-checks",
+            "--allow",
+            "GET,HEAD /repos/example-org/*/commits/*/check-runs",
+            "--allow",
+            "GET /repos/example-org/*/check-runs/*",
+            "--deny",
+            "* /repos/*/*/hooks/**",
+        ],
+    );
+    let expected = serde_json::json!({
+        "allow": [
+            {"methods": ["GET", "HEAD"], "path": "/repos/example-org/*/commits/*/check-runs"},
+            {"methods": ["GET"], "path": "/repos/example-org/*/check-runs/*"}
+        ],
+        "deny": [{"methods": ["*"], "path": "/repos/*/*/hooks/**"}]
+    });
+    assert_eq!(set["registration"], "gh-checks");
+    assert_eq!(set["request_policy"], expected, "{set}");
+
+    let shown = op_json(&f, &["tool", "request-policy", "gh-checks", "--show"]);
+    assert_eq!(shown["request_policy"], expected, "{shown}");
+    let events = policy_events(&f);
+
+    // A malformed rule exits non-zero, names the rule, and sends nothing.
+    for bad in [
+        "GET/repos/x",
+        "GET  /repos/x",
+        "GET /repos/x extra",
+        " /repos/x",
+        "GET ",
+    ] {
+        let out = op(&f, &["tool", "request-policy", "gh-checks", "--allow", bad]);
+        assert_eq!(out.status.code(), Some(2), "{bad:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(bad.trim()), "{bad:?}: {stderr}");
+    }
+    assert_eq!(policy_events(&f), events, "a malformed rule sends nothing");
+    let shown = op_json(&f, &["tool", "request-policy", "gh-checks", "--show"]);
+    assert_eq!(shown["request_policy"], expected);
+
+    // A server refusal (invalid path) exits 1 and prints the code.
+    let out = op(
+        &f,
+        &[
+            "tool",
+            "request-policy",
+            "gh-checks",
+            "--allow",
+            "GET /repos/../x",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid_request_policy"));
+    let shown = op_json(&f, &["tool", "request-policy", "gh-checks", "--show"]);
+    assert_eq!(shown["request_policy"], expected, "refusal stores nothing");
+    // The daemon audits its own refusal (one denied row); the CLI usage
+    // errors below never reach it.
+    assert_eq!(policy_events(&f), events + 1);
+    let events = events + 1;
+
+    // Exactly one mode: none, two, or --deny alone are clap errors (exit 2).
+    for args in [
+        vec!["tool", "request-policy", "gh-checks"],
+        vec!["tool", "request-policy", "gh-checks", "--show", "--clear"],
+        vec![
+            "tool",
+            "request-policy",
+            "gh-checks",
+            "--allow",
+            "GET /a",
+            "--show",
+        ],
+        vec![
+            "tool",
+            "request-policy",
+            "gh-checks",
+            "--allow",
+            "GET /a",
+            "--clear",
+        ],
+        vec!["tool", "request-policy", "gh-checks", "--deny", "GET /a"],
+        vec![
+            "tool",
+            "request-policy",
+            "gh-checks",
+            "--deny",
+            "GET /a",
+            "--show",
+        ],
+    ] {
+        assert_eq!(op(&f, &args).status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(policy_events(&f), events, "usage errors send nothing");
+
+    let cleared = op_json(&f, &["tool", "request-policy", "gh-checks", "--clear"]);
+    assert_eq!(cleared["registration"], "gh-checks");
+    assert!(cleared["request_policy"].is_null(), "{cleared}");
+    let shown = op_json(&f, &["tool", "request-policy", "gh-checks", "--show"]);
+    assert!(shown["request_policy"].is_null(), "{shown}");
+
+    // The model command drives /models; a tool name under it is wrong_kind.
+    let set = op_json(
+        &f,
+        &[
+            "model",
+            "request-policy",
+            "llm",
+            "--allow",
+            "POST /v1/chat/completions",
+        ],
+    );
+    assert_eq!(
+        set["request_policy"]["allow"][0]["path"],
+        "/v1/chat/completions"
+    );
+    let shown = op_json(&f, &["model", "request-policy", "llm", "--show"]);
+    assert_eq!(shown["request_policy"], set["request_policy"]);
+    let out = op(&f, &["model", "request-policy", "gh-checks", "--show"]);
+    assert_eq!(out.status.code(), Some(5), "wrong_kind is a 409");
+    let cleared = op_json(&f, &["model", "request-policy", "llm", "--clear"]);
+    assert!(cleared["request_policy"].is_null());
+}
+
+#[test]
+fn request_policy_help_lists_the_three_modes() {
+    for kind in ["tool", "model"] {
+        let out = Command::new(LOCKSMITH)
+            .args([kind, "request-policy", "--help"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let help = String::from_utf8_lossy(&out.stdout);
+        for flag in ["--allow <RULE>", "--deny <RULE>", "--show", "--clear"] {
+            assert!(help.contains(flag), "{kind}: {flag} missing from\n{help}");
+        }
+    }
+}

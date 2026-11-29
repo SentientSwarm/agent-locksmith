@@ -225,6 +225,84 @@ pub async fn do_set_key(
     Ok(())
 }
 
+/// One rule of `tool request-policy` / `model request-policy`: `--allow`
+/// and `--deny` take `'<METHODS> <PATH>'`, methods comma-separated
+/// (AGENT-412, spec Choices C14). The daemon validates methods and path;
+/// this only splits the two halves, so a malformed rule sends nothing.
+fn parse_request_rule(s: &str) -> Result<Value, String> {
+    let malformed = || format!("rule '{s}' must be '<METHODS> <PATH>' with exactly one space");
+    let (methods, path) = s.split_once(' ').ok_or_else(malformed)?;
+    if methods.is_empty() || path.is_empty() || path.contains(' ') {
+        return Err(malformed());
+    }
+    let methods: Vec<&str> = methods.split(',').collect();
+    Ok(json!({ "methods": methods, "path": path }))
+}
+
+/// `tool request-policy` / `model request-policy` options: exactly one of
+/// `--allow` (with optional `--deny`), `--show` or `--clear`.
+#[derive(Args, Debug)]
+#[command(group(
+    clap::ArgGroup::new("mode")
+        .required(true)
+        .multiple(false)
+        .args(["allow", "show", "clear"])
+))]
+pub struct RequestPolicyOpts {
+    /// Set: allow requests matching a '<METHODS> <PATH>' rule (repeat).
+    /// Replaces the whole policy. METHODS is a comma-separated list of GET,
+    /// HEAD, POST, PUT, PATCH, DELETE, OPTIONS or *; PATH is literal
+    /// segments, * for one segment and a final ** for the rest.
+    #[arg(long, value_name = "RULE", value_parser = parse_request_rule)]
+    pub allow: Vec<Value>,
+    /// With --allow: refuse requests matching a '<METHODS> <PATH>' rule
+    /// even when an allow rule matches (repeat).
+    #[arg(
+        long,
+        value_name = "RULE",
+        value_parser = parse_request_rule,
+        requires = "allow",
+        conflicts_with_all = ["show", "clear"]
+    )]
+    pub deny: Vec<Value>,
+    /// Show the route's current policy.
+    #[arg(long)]
+    pub show: bool,
+    /// Remove the policy, so the route is unrestricted again.
+    #[arg(long)]
+    pub clear: bool,
+}
+
+/// `PUT` (set), `GET` (`--show`) or `DELETE` (`--clear`)
+/// `/admin/operator/{tools,models}/{name}/request-policy`.
+pub async fn do_request_policy(
+    client: &CliClient,
+    format: Format,
+    kind: CliKind,
+    name: &str,
+    opts: RequestPolicyOpts,
+) -> Result<(), CliError> {
+    let token = CliClient::op_token()?;
+    let path = format!(
+        "/admin/operator/{}/{}/request-policy",
+        kind.url_segment(),
+        name
+    );
+    let body = json!({ "allow": opts.allow, "deny": opts.deny });
+    let (method, body) = if opts.show {
+        ("GET", None)
+    } else if opts.clear {
+        ("DELETE", None)
+    } else {
+        ("PUT", Some(&body))
+    };
+    let resp: Value = client
+        .json(method, &path, Auth::Operator(&token), body)
+        .await?;
+    print(&resp, format);
+    Ok(())
+}
+
 fn parse_metadata_kv(s: &str) -> Result<(String, String), String> {
     let (k, v) = s
         .split_once('=')

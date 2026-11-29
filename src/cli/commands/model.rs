@@ -6,7 +6,7 @@
 use clap::Subcommand;
 
 use crate::client::{CliClient, CliError};
-use crate::commands::registration::{self, CliKind, PutOpts};
+use crate::commands::registration::{self, CliKind, PutOpts, RequestPolicyOpts};
 use crate::output::Format;
 
 #[derive(Subcommand)]
@@ -24,6 +24,14 @@ pub enum ModelCmd {
         name: String,
         #[command(flatten)]
         opts: Box<PutOpts>,
+    },
+    /// Set (--allow, optional --deny), show (--show) or clear (--clear) the
+    /// route's request policy: which methods and paths agents may call.
+    RequestPolicy {
+        /// Registration name.
+        name: String,
+        #[command(flatten)]
+        opts: RequestPolicyOpts,
     },
     /// Seal the route's own key (a broker key) read from stdin.
     SetKey {
@@ -49,6 +57,9 @@ pub async fn run(client: &CliClient, format: Format, cmd: ModelCmd) -> Result<()
     match cmd {
         ModelCmd::List => registration::do_list(client, format, CliKind::Model).await,
         ModelCmd::Get { name } => registration::do_get(client, format, CliKind::Model, &name).await,
+        ModelCmd::RequestPolicy { name, opts } => {
+            registration::do_request_policy(client, format, CliKind::Model, &name, opts).await
+        }
         ModelCmd::SetKey { name, header } => {
             registration::do_set_key(client, format, CliKind::Model, &name, header).await
         }
