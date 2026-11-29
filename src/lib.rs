@@ -22,6 +22,7 @@ pub mod proxy;
 pub mod ratelimit;
 pub mod registrations;
 pub mod repo;
+pub mod request_policy;
 pub mod response_controls;
 pub mod secret;
 pub mod shutdown;
