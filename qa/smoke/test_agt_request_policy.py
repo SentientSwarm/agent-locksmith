@@ -6,7 +6,8 @@ F-004 the CLI, F-005 enforcement on /api/<route> against a recording
 upstream (SMK-AGT-103), F-008 discovery (SMK-AGT-104), and F-009 the route
 PUT protocol-change refusal (SMK-AGT-105) and the fail-closed invalid stored
 policy (SMK-AGT-106), and F-010 the read-only GitHub checks route against the
-local stub in fakes/github_checks.py (SMK-AGT-107).
+local stub in fakes/github_checks.py (SMK-AGT-107), and F-011 a deny-fenced
+main GitHub route plus a git-shaped route against recording stubs (SMK-AGT-108).
 """
 import time
 
@@ -450,3 +451,131 @@ def test_github_checks_route(target_factory):
             assert CHECKS_TOKEN not in text
     finally:
         stub.close()
+
+
+# F-011: a deny-fenced main GitHub route (spec Choices C27, C28). Synthetic tokens only.
+API_TOKEN = "synthetic-classic-api-token-agt108-0001"
+GIT_TOKEN = "Basic c3ludGhldGljLWdpdDphZ3QxMDgtMDAwMQ=="  # base64 of a synthetic user:pass
+API_ROUTE = "github-api-example-org"
+GIT_ROUTE = "github-git-example-org"
+C27_DENY = [
+    "DELETE /**",
+    "PATCH /repos/*/*",
+    "POST /repos/*/*/transfer",
+    "* /repos/*/*/hooks/**",
+    "* /repos/*/*/keys/**",
+    "* /repos/*/*/collaborators/**",
+    "* /repos/*/*/actions/secrets/**",
+    "PUT,POST,PATCH,DELETE /repos/*/*/branches/**",
+    "* /repos/*/*/rulesets/**",
+    "PUT,POST,PATCH,DELETE /orgs/**",
+]
+
+
+@case("SMK-AGT-108", area="AGT", kind="refusal",
+      covers=[API[0], "cli.tool.put", "cli.tool.set-key", "cli.tool.request-policy",
+              "cli.agent.set-credential"],
+      codes=["request_not_allowed"])
+def test_deny_fenced_github_routes(target_factory):
+    """A broad token behind `* /**` plus a deny list: pull requests, comments and git
+    push requests reach the upstream, and every denied call (including encoded aliases)
+    is refused before dispatch (F-011)."""
+    from fakes.agt_support import enrol, sealing_key
+    from fakes.agt_upstream import Reply, Upstream
+
+    api, git = Upstream(), Upstream()
+    # A body sent to a collection creates (201); everything else answers 200.
+    api.routes["/"] = lambda path, body: Reply(
+        status=201 if body and path.endswith(("/pulls", "/comments")) else 200,
+        content_type="application/json", body=b'{"ok": true}')
+    t = target_factory(label="agt-deny-fence", upstream=False,
+                       env={"LOCKSMITH_CREDENTIAL_SEALING_KEY": sealing_key()})
+    t.canaries.add(API_TOKEN, "github-api-synthetic-token")
+    t.canaries.add(GIT_TOKEN, "github-git-synthetic-token")
+    try:
+        for route, up in ((API_ROUTE, api), (GIT_ROUTE, git)):
+            r = t.cli("tool", "put", route, "--upstream", up.url, "--auth", "none", "--broker",
+                      "--no-identity-header", "--egress", "direct")
+            assert r.code == 0, r.err
+        r = t.cli("tool", "set-key", API_ROUTE, stdin=API_TOKEN)
+        assert r.code == 0, r.err
+        r = t.cli("tool", "set-key", GIT_ROUTE, "--header", "Authorization", stdin=GIT_TOKEN)
+        assert r.code == 0, r.err
+        deny = [a for rule in C27_DENY for a in ("--deny", rule)]
+        r = t.cli("tool", "request-policy", API_ROUTE, "--allow", "* /**", *deny)
+        assert r.code == 0, r.err
+        assert len(r.json["request_policy"]["deny"]) == len(C27_DENY), r.out
+        r = t.cli("tool", "request-policy", GIT_ROUTE, "--allow", "* /**", "--deny", "DELETE /**")
+        assert r.code == 0, r.err
+        a = enrol(t, "qa-deny-fence", [API_ROUTE, GIT_ROUTE],
+                  {API_ROUTE: ["--broker"], GIT_ROUTE: ["--broker"]})
+        repo = "/repos/example-org/demo"
+
+        def through(up, route, method, path, body=None):
+            sent = len(up.records)
+            res = t.http(method, f"/api/{route}{path}", token=a["token"], body=body)
+            return res, up.records[sent:]
+
+        # Pull requests and comments pass the fence.
+        allowed = [
+            ("POST", f"{repo}/pulls", {"title": "t", "head": "feature", "base": "main"}, 201),
+            ("GET", f"{repo}/pulls/1", None, 200),
+            ("POST", f"{repo}/issues/1/comments", {"body": "looks good"}, 201),
+            ("PATCH", f"{repo}/pulls/1", {"title": "t2"}, 200),
+        ]
+        for method, p, body, status in allowed:
+            res, hits = through(api, API_ROUTE, method, p, body)
+            assert res.status == status, (method, p, res.status, res.text)
+            assert len(hits) == 1 and hits[0].method == method and hits[0].path == p, hits
+            assert hits[0].header("authorization") == f"Bearer {API_TOKEN}"
+
+        # A git push's smart-HTTP requests pass the git route's fence, query kept.
+        for method, p in (("GET", "/example-org/demo.git/info/refs?service=git-receive-pack"),
+                          ("POST", "/example-org/demo.git/git-receive-pack")):
+            res, hits = through(git, GIT_ROUTE, method, p, b"0000" if method == "POST" else None)
+            assert res.status == 200, (method, p, res.text)
+            assert len(hits) == 1 and hits[0].method == method and hits[0].path == p, hits
+            assert hits[0].header("authorization") == GIT_TOKEN
+        res, hits = through(git, GIT_ROUTE, "DELETE", "/example-org/demo.git/refs")
+        assert res.status == 403 and res.code == "request_not_allowed" and not hits, res.text
+
+        # Each denied call is refused before dispatch, deny winning over `* /**`.
+        denied = [
+            ("DELETE", repo),
+            ("PATCH", repo),
+            ("POST", f"{repo}/transfer"),
+            ("POST", f"{repo}/hooks"),
+            ("GET", f"{repo}/hooks/1/deliveries/2/attempts"),
+            ("PUT", f"{repo}/collaborators/someone"),
+            ("POST", f"{repo}/keys"),
+            ("PUT", f"{repo}/actions/secrets/X"),
+            ("PUT", f"{repo}/branches/feature/x/protection"),
+            ("POST", f"{repo}/rulesets"),
+            ("PATCH", "/orgs/example-org"),
+            ("DELETE", f"{repo}/git/refs/heads/x"),
+        ]
+        encoded = [("DELETE", f"{repo}/hook%73/1"), ("POST", f"{repo}/%68ooks")]
+        for method, p in denied + encoded:
+            res, hits = through(api, API_ROUTE, method, p, {"x": 1} if method != "GET" else None)
+            assert res.status == 403 and res.code == "request_not_allowed", (method, p, res.text)
+            assert res.json["error"]["type"] == "authorization_error"
+            assert not hits, (method, p, hits)
+        rows = audit(t, API_ROUTE, "request_policy_denied", limit=200)
+        assert sorted(r["details"]["reason"] for r in rows) == sorted(
+            ["denied_by_rule"] * len(denied) + ["path_not_canonical"] * len(encoded)), rows
+        assert len(api.records) == len(allowed)
+
+        # Neither token leaves custody.
+        logs = uds(t, "GET", "/admin/operator/logs?limit=1000")
+        assert logs.status == 200, logs.text
+        texts = [str(audit(t, API_ROUTE, limit=200)), str(audit(t, GIT_ROUTE, limit=200)),
+                 logs.text, t.log_text()]
+        for route in (API_ROUTE, GIT_ROUTE):
+            shown = t.cli("tool", "get", route)
+            texts.append(shown.out + shown.err)
+        for text in texts:
+            assert API_TOKEN not in text and GIT_TOKEN not in text
+            assert GIT_TOKEN.split()[1] not in text
+    finally:
+        api.close()
+        git.close()
