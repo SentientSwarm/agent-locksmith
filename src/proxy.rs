@@ -16,6 +16,7 @@ mod egress;
 mod inspect;
 mod limit;
 mod oauth;
+mod policy;
 mod selection;
 mod upstream_urls;
 use oauth::resolve_oauth_token;
