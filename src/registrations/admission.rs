@@ -7,6 +7,10 @@ pub struct HttpAdmission {
     pub registration: Registration,
     pub account: Option<AuthSpec>,
     pub method_policy: Option<crate::method_policy::MethodPolicy>,
+    /// The route's request policy (AGENT-412): `None` when it has none,
+    /// else valid or present-but-invalid (which fails closed, C10). Read only
+    /// for `protocol = http` rows; always `None` on native MCP rows.
+    pub request_policy: Option<crate::repo::route_policy::StoredRoutePolicy>,
     pub agent_active: bool,
     pub grant: Result<(), &'static str>,
     pub instance: String,
@@ -56,11 +60,13 @@ impl RegistrationRepository {
         let rows = sqlx::query(
             "SELECT r.*, a.id AS current_agent_id, a.mcp_epoch, \
              i.instance_id, i.revision, a.revoked_at, a.expires_at, a.grants_reviewed, \
-             a.tool_allowlist, a.tool_denylist, b.auth_spec AS selected_auth, p.policy AS method_policy \
+             a.tool_allowlist, a.tool_denylist, b.auth_spec AS selected_auth, p.policy AS method_policy, \
+             q.policy AS request_policy \
              FROM registrations r JOIN registration_instances i ON i.name=r.name \
              LEFT JOIN agents a ON a.id = ? AND a.public_id = ? \
              LEFT JOIN agent_credential_overrides b ON b.agent_id=a.id AND b.registration=r.name \
              LEFT JOIN binding_method_policies p ON p.agent_id=b.agent_id AND p.registration=b.registration \
+             LEFT JOIN route_request_policies q ON q.registration=r.name \
              WHERE (? IS NULL OR r.name=?) AND r.protocol=? \
              AND r.kind IN ('tool','model') ORDER BY r.name",
         )
@@ -118,6 +124,12 @@ fn snapshot(
                     })
             })
             .transpose()?,
+        request_policy: if row.get::<String, _>("protocol") == Protocol::Http.as_str() {
+            row.get::<Option<String>, _>("request_policy")
+                .map(|s| crate::repo::route_policy::StoredRoutePolicy::parse(&s))
+        } else {
+            None
+        },
         account: row
             .get::<Option<String>, _>("selected_auth")
             .map(|s| serde_json::from_str(&s).map_err(|_| AdmissionUnavailable))
@@ -167,5 +179,129 @@ impl HttpAdmission {
             && self.grant.is_ok()
             && self.registration.kind == kind
             && activation(&self.registration, Some(catalog)) == "active"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registrations::{McpConfig, api::list_public};
+    use crate::repo::route_policy::StoredRoutePolicy;
+
+    async fn fixture() -> (tempfile::TempDir, RegistrationRepository, AgentIdentity) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let pool = crate::migrations::open_and_migrate(&dir.path().join("l.db"))
+            .await
+            .unwrap();
+        let repo = RegistrationRepository::new(pool.clone());
+        let mut native = Registration::new(
+            "native".into(),
+            Kind::Tool,
+            String::new(),
+            "https://example.com/mcp".into(),
+            AuthSpec::None,
+        );
+        native.protocol = Protocol::McpStreamableHttp;
+        native.mcp = Some(
+            serde_json::from_value::<McpConfig>(
+                serde_json::json!({ "protocol_version": "2025-11-25" }),
+            )
+            .unwrap(),
+        );
+        repo.create(&native).await.unwrap();
+        let http = Registration::new(
+            "web".into(),
+            Kind::Tool,
+            String::new(),
+            "https://api.example".into(),
+            AuthSpec::None,
+        );
+        repo.create(&http).await.unwrap();
+        let names = ["native".to_string(), "web".to_string()];
+        let (public_id, _) = crate::repo::AgentRepository::new(pool.clone())
+            .create_reviewed("a1", None, Some(&names), None, None, None)
+            .await
+            .unwrap();
+        let id: i64 = sqlx::query_scalar("SELECT id FROM agents WHERE public_id = ?")
+            .bind(&public_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let identity = AgentIdentity {
+            id,
+            public_id,
+            name: "a1".into(),
+            tool_allowlist: Some(names.to_vec()),
+            tool_denylist: None,
+        };
+        (dir, repo, identity)
+    }
+
+    /// What native admission exposes, for comparing two reads.
+    async fn native_view(
+        repo: &RegistrationRepository,
+        identity: &AgentIdentity,
+    ) -> (Vec<String>, Vec<serde_json::Value>) {
+        let rows = repo.native_admissions(identity, None).await.unwrap();
+        assert!(rows.iter().all(|r| r.request_policy.is_none()));
+        let view = rows
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {:?} {} {:?} {}",
+                    r.registration.name, r.grant, r.agent_active, r.account, r.instance
+                )
+            })
+            .collect();
+        let catalog = Catalog::from_repo(repo).await.unwrap();
+        let listed = list_public(repo, &catalog, Kind::Tool, Some(identity))
+            .await
+            .unwrap();
+        (view, listed)
+    }
+
+    /// AGENT-412 F-005: a stale `route_request_policies` row on a native MCP
+    /// route (possible only with the 0030 protocol trigger gone) changes
+    /// nothing that native admission or discovery reads, while an HTTP
+    /// route's policy is carried in the same snapshot.
+    #[tokio::test]
+    async fn native_rows_ignore_a_route_policy_and_http_rows_carry_it() {
+        let (_dir, repo, identity) = fixture().await;
+        let before = native_view(&repo, &identity).await;
+        assert_eq!(before.0.len(), 1);
+        assert!(
+            before.1.iter().any(|v| v["name"] == "native"),
+            "{:?}",
+            before.1
+        );
+        sqlx::query("DROP TRIGGER registration_protocol_change_request_policy")
+            .execute(&repo.pool)
+            .await
+            .unwrap();
+        let policy = r#"{"allow":[{"methods":["GET"],"path":"/x"}],"deny":[]}"#;
+        for name in ["native", "web"] {
+            sqlx::query(
+                "INSERT INTO route_request_policies (registration, policy, updated_at) \
+                 VALUES (?, ?, 0)",
+            )
+            .bind(name)
+            .bind(policy)
+            .execute(&repo.pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(native_view(&repo, &identity).await, before);
+        let web = repo.http_admissions(&identity, Some("web")).await.unwrap();
+        assert!(matches!(
+            web[0].request_policy,
+            Some(StoredRoutePolicy::Valid(_))
+        ));
+        sqlx::query("UPDATE route_request_policies SET policy = 'not json'")
+            .execute(&repo.pool)
+            .await
+            .unwrap();
+        let web = repo.http_admissions(&identity, Some("web")).await.unwrap();
+        assert_eq!(web[0].request_policy, Some(StoredRoutePolicy::Invalid));
+        assert_eq!(native_view(&repo, &identity).await, before);
     }
 }

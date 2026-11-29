@@ -82,6 +82,13 @@ pub async fn setup() -> H {
         agent_locksmith::ratelimit::RateLimitRepository::new(pool.clone()),
         limiter.clone(),
     ));
+    let oplog_store = agent_locksmith::repo::OperationalLogStore::new(pool.clone());
+    let oplog = Arc::new(
+        agent_locksmith::operational_log_sink::OperationalLogEmitter::spawn(
+            oplog_store.clone(),
+            64,
+        ),
+    );
     let uds = UdsState {
         broker_health: health.clone(),
         admin: Arc::new(
@@ -104,13 +111,9 @@ pub async fn setup() -> H {
         credential_sealing_key: Some(key.clone()),
         credential_secrets: Some(secrets.clone()),
         operational_log: None,
-        operational_log_store: None,
+        operational_log_store: Some(oplog_store),
         op_resolver: None,
     };
-    let oplog = agent_locksmith::operational_log_sink::OperationalLogEmitter::spawn(
-        agent_locksmith::repo::OperationalLogStore::new(pool.clone()),
-        64,
-    );
     let prober = Prober::new(
         health.clone(),
         catalog.clone(),
@@ -118,7 +121,7 @@ pub async fn setup() -> H {
         Some(key.clone()),
         Some(secrets.clone()),
         None,
-        Some(Arc::new(oplog)),
+        Some(oplog.clone()),
     );
     let native = agent_locksmith::native::Runtime::new(
         cfg.load().mcp.clone(),
@@ -137,7 +140,7 @@ pub async fn setup() -> H {
         Some(bindings),
         Some(key),
         Some(secrets),
-        None,
+        Some(oplog),
         None,
         native,
         health.clone(),

@@ -32,9 +32,27 @@ use crate::response_controls::{ApplyOutcome, ResponseControls, SizeCappedStream}
 /// shares one consistent set of identity / timing / metadata fields.
 /// Replaces the pre-M9 pattern of cloning these strings 3-5 times per
 /// request inline.
+/// Headers some upstreams honour to turn one method into another (C6).
+const METHOD_OVERRIDE_HEADERS: [&str; 3] = [
+    "x-http-method-override",
+    "x-http-method",
+    "x-method-override",
+];
+
 struct RequestCtx {
     tool_name: String,
     request_path: String,
+    /// The decoded `{*path}` capture (empty for the route root), from which
+    /// the upstream URL is built (AGENT-412: the policy backstop builds it
+    /// too).
+    path: String,
+    /// The inbound query string, forwarded upstream. Never logged by the
+    /// request policy.
+    query: Option<String>,
+    /// The request carries a method-override header
+    /// (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`),
+    /// which a route request policy refuses (AGENT-412, C6).
+    method_override: bool,
     /// `Method::as_str()` snapshot — kept as `String` so it survives
     /// being moved into audit events without re-borrowing the request.
     method: String,
@@ -64,9 +82,13 @@ impl RequestCtx {
     /// Snapshot the request metadata. Reads `AuthenticatedAs` and
     /// `AgentIdentity` from request extensions (stamped by the
     /// `auth::auth_middleware`).
-    fn snapshot(req: &Request<Body>, tool_name: String) -> Self {
+    fn snapshot(req: &Request<Body>, tool_name: String, path: String) -> Self {
         let started = Instant::now();
         let request_path = req.uri().path().to_string();
+        let query = req.uri().query().map(str::to_string);
+        let method_override = METHOD_OVERRIDE_HEADERS
+            .iter()
+            .any(|h| req.headers().contains_key(*h));
         let method = req.method().as_str().to_string();
         let auth_method = match req.extensions().get::<crate::auth::AuthenticatedAs>() {
             Some(crate::auth::AuthenticatedAs::Mtls) => "mtls",
@@ -78,6 +100,9 @@ impl RequestCtx {
         Self {
             tool_name,
             request_path,
+            path,
+            query,
+            method_override,
             method,
             auth_method,
             agent_public_id,
@@ -456,7 +481,7 @@ async fn proxy_request(
     req: Request<Body>,
     permit: &mut Option<crate::ratelimit::Permit>,
 ) -> Response {
-    let mut ctx = RequestCtx::snapshot(&req, tool_name);
+    let mut ctx = RequestCtx::snapshot(&req, tool_name, path);
 
     // Every proxied request carries the AgentIdentity `auth_middleware`
     // stamped (per-agent bearer or mTLS); identityless legacy mode was
@@ -613,22 +638,14 @@ async fn proxy_request(
 
     let config = state.config.load();
     let upstream_host = url_host(&target.upstream);
-    // Forward the inbound query string to the upstream. Axum's `{*path}`
-    // capture excludes the query, so without this any GET that relies on
-    // query params (e.g. ComfyUI `/view?filename=...`, paginated/filtered
-    // REST APIs) would reach the upstream stripped and typically 404.
-    // AGENT-290 — `/api/<route>` (no slash) reaches the upstream URL
-    // exactly; `/api/<route>/` reaches `<upstream>/`.
-    let bare = path.is_empty() && !req.uri().path().ends_with('/');
-    let base = if bare {
-        target.upstream.clone()
-    } else {
-        format!("{}/{}", target.upstream.trim_end_matches('/'), path)
-    };
-    let upstream_url = match req.uri().query() {
-        Some(query) if !query.is_empty() => format!("{base}?{query}"),
-        _ => base,
-    };
+    // The query is forwarded, and the bare root kept (AGENT-290); see
+    // `upstream_urls::upstream_url`.
+    let upstream_url = upstream_urls::upstream_url(
+        &target.upstream,
+        &ctx.path,
+        &ctx.request_path,
+        ctx.query.as_deref(),
+    );
     // AGENT-286 — the path was decoded before the URL was built, and the
     // URL parser resolves dot segments (and `\`), so `%2e%2e` would climb
     // out of the route's base path with its credential attached.

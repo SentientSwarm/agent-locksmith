@@ -8,6 +8,32 @@
 
 use axum::http::{HeaderMap, HeaderValue};
 
+/// The upstream URL a request is sent to: the route's upstream, then the
+/// decoded `{*path}` capture, then the inbound query. Axum's `{*path}`
+/// capture excludes the query, so it is re-attached here, or query-driven
+/// GETs (ComfyUI `/view?filename=...`, paginated REST APIs) would reach the
+/// upstream stripped. AGENT-290: `/api/<route>` (no slash) reaches the
+/// upstream URL exactly; `/api/<route>/` reaches `<upstream>/`. The proxy
+/// and the request-policy backstop (AGENT-412, C5) both build it here, so
+/// the policy judges the URL that is actually sent.
+pub(super) fn upstream_url(
+    upstream: &str,
+    path: &str,
+    request_path: &str,
+    query: Option<&str>,
+) -> String {
+    let bare = path.is_empty() && !request_path.ends_with('/');
+    let base = if bare {
+        upstream.to_string()
+    } else {
+        format!("{}/{}", upstream.trim_end_matches('/'), path)
+    };
+    match query {
+        Some(query) if !query.is_empty() => format!("{base}?{query}"),
+        _ => base,
+    }
+}
+
 /// Headers whose values carry URLs back to the upstream.
 const URL_HEADERS: [&str; 2] = ["link", "location"];
 

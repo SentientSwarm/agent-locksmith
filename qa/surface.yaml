@@ -743,6 +743,7 @@ routes:
   refusals:
   - invalid_credential
   - tool_not_allowed
+  - request_not_allowed
 - id: agent.ANY./api/{tool_name}
   listener: agent
   method: ANY
@@ -753,6 +754,7 @@ routes:
   refusals:
   - invalid_credential
   - tool_not_allowed
+  - request_not_allowed
 - id: agent.ANY./api/{tool_name}/{*path}
   listener: agent
   method: ANY
@@ -764,6 +766,7 @@ routes:
   - invalid_credential
   - tool_not_allowed
   - method_not_allowed
+  - request_not_allowed
   - tool_not_found
   - bad_request
   - codex_body_too_large

@@ -1,9 +1,12 @@
-"""AGENT-412: route request policies (spec Choices C15).
+"""AGENT-412: route request policies (spec Choices C8, C15).
 
 Real daemon + admin socket. F-003 covers the operator API
-(PUT/GET/DELETE /admin/operator/{tools,models}/{name}/request-policy);
-nothing reaches an upstream here, so no recording upstream is needed yet.
+(PUT/GET/DELETE /admin/operator/{tools,models}/{name}/request-policy),
+F-004 the CLI, and F-005 enforcement on /api/<route> against a recording
+upstream (SMK-AGT-103).
 """
+import time
+
 import pytest
 
 from fakes.agt_support import audit, put_tool
@@ -134,3 +137,68 @@ def test_request_policy_cli(rp):
         # Set, refused, clear: the usage error never reached the daemon.
         changes = audit(t, name, "request_policy_changed")
         assert [c["decision"] for c in changes] == ["allowed", "denied", "allowed"], changes
+
+
+API = ["agent.ANY./api/{tool_name}/{*path}", "agent.ANY./api/{tool_name}/", "agent.ANY./api/{tool_name}"]
+QUERY_SECRET = "qsecret-smk103"
+
+
+@case("SMK-AGT-103", area="AGT", kind="refusal", covers=API, codes=["request_not_allowed"])
+def test_request_policy_refuses_without_dispatch(rp):
+    """A request outside the route's policy is 403 request_not_allowed, audited and
+    logged, and nothing reaches the upstream; allowed requests and unpolicied routes pass."""
+    from fakes.agt_support import enrol
+    from fakes.agt_upstream import Upstream
+
+    t = rp
+    up = Upstream()
+    try:
+        put_tool(t, "rp-enforce", up.url, "none", "--egress", "direct")
+        put_tool(t, "rp-open", up.url, "none", "--egress", "direct")
+        a = enrol(t, "qa-rp-enforce", ["rp-enforce", "rp-open"],
+                  {"rp-enforce": ["--no-auth"], "rp-open": ["--no-auth"]})
+        r = t.cli("tool", "request-policy", "rp-enforce", "--allow", "GET,HEAD /items/*",
+                  "--allow", "* /admin/**", "--deny", "DELETE /admin/**")
+        assert r.code == 0, r.err
+        refused = [
+            ("DELETE", "/admin/x", None, "denied_by_rule"),
+            ("POST", "/items/1", None, "not_allowed"),
+            ("GET", f"/other/1?token={QUERY_SECRET}", None, "not_allowed"),
+            ("GET", "/items/%31", None, "path_not_canonical"),
+            ("GET", "/items/./1", None, "path_not_canonical"),
+            ("GET", "/items/1/", None, "path_not_canonical"),
+            ("GET", "", None, "path_not_canonical"),
+            ("GET", "/", None, "path_not_canonical"),
+            ("GET", "/items/1", {"X-HTTP-Method-Override": "DELETE"}, "method_override_header"),
+        ]
+        for method, path, headers, _ in refused:
+            sent = up.count()
+            res = t.http(method, f"/api/rp-enforce{path}", token=a["token"], headers=headers)
+            assert res.status == 403 and res.code == "request_not_allowed", (method, path, res.text)
+            assert res.json["error"]["type"] == "authorization_error"
+            assert up.count() == sent, (method, path)
+        for method, path in (("GET", "/items/1?page=2"), ("POST", "/admin/x/y")):
+            sent = up.count()
+            assert t.http(method, f"/api/rp-enforce{path}", token=a["token"]).status == 200
+            assert up.count() == sent + 1 and up.last().path == path
+        # The same refused requests reach an unpolicied route as before.
+        for method, path, headers, _ in refused[:2]:
+            sent = up.count()
+            assert t.http(method, f"/api/rp-open{path}", token=a["token"], headers=headers).status == 200
+            assert up.count() == sent + 1
+        rows = audit(t, "rp-enforce", "request_policy_denied")
+        assert sorted(r["details"]["reason"] for r in rows) == sorted(c[3] for c in refused), rows
+        assert all(r["event_class"] == "security" and r["agent_public_id"] == a["id"] for r in rows)
+        for _ in range(100):  # the operational log drains asynchronously
+            logs = uds(t, "GET", "/admin/operator/logs?component=proxy&limit=1000")
+            assert logs.status == 200, logs.text
+            lines = [e for e in logs.json["logs"] if e["event"] == "request_policy_denied"]
+            if len(lines) >= len(refused):
+                break
+            time.sleep(0.05)
+        assert len(lines) == len(refused), lines
+        assert all(entry["level"] == "info" for entry in lines)
+        for text in (str(rows), str(lines)):
+            assert QUERY_SECRET not in text and a["token"] not in text
+    finally:
+        up.close()

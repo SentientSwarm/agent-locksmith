@@ -35,6 +35,7 @@ fn admission() -> HttpAdmission {
         ),
         account: Some(AuthSpec::None),
         method_policy: None,
+        request_policy: None,
         agent_active: true,
         grant: Ok(()),
         instance: "instance".into(),
