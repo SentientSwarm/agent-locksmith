@@ -6,11 +6,12 @@ Date: 2026-11-23
 ## Context
 
 AGENT-338 separates the workspace being addressed from the Slack account acting
-there. Herd agents must act as John; app agents retain their own identities.
-John approved full participation in his channels, private channels, DMs and
-threads on 2026-11-22, with no agent label on posts. That permits reading private
-content and posting as him; per-VM revocation, binding policy and audit are the
-chosen controls. This is an accepted rollout decision, not evidence of cutover.
+there. User-delegated agents must act as the operator's own Slack user; app
+agents retain their own identities. The operator approved full participation in
+their channels, private channels, DMs and threads on 2026-11-22, with no agent
+label on posts. That permits reading private content and posting as that user;
+per-VM revocation, binding policy and audit are the chosen controls. This is an
+accepted rollout decision, not evidence of cutover.
 
 F-001 and F-002 implement the policy and workspace primitives; ADR-0001 and
 ADR-0002 record their implementation. The remaining routing and runtime changes
@@ -25,15 +26,16 @@ Use one HTTP Web API route per workspace, named `slack-<workspace>`, upstream
 `auth.test` before storing a value, as in ADR-0002
 (`src/registrations/slack_workspace.rs:73`). A new workspace adds a route.
 
-Select posting identity through each agent's explicit binding. Herd VM identities
-select `--broker` to use John's user token sealed once on the route. App identities
-select their own sealed bot bearer. Keep allow/deny method policy with each
-binding, independently of credential replacement, as in ADR-0001
-(`migrations/0028_binding_method_policy.sql:2`). Allow participant methods and
-explicitly deny `admin.*`, `team.*`, `apps.*` and `users.profile.set` for herd
-bindings; deny wins over allow (`src/method_policy.rs:29`). The policy restricts
-Slack methods, not channels or message content; Slack scopes and membership still
-bound the selected account's reach. Missing policy retains unrestricted methods.
+Select posting identity through each agent's explicit binding. User-delegated
+agent identities select `--broker` to use the operator's user token sealed once
+on the route. App identities select their own sealed bot bearer. Keep allow/deny
+method policy with each binding, independently of credential replacement, as in
+ADR-0001 (`migrations/0028_binding_method_policy.sql:2`). Allow participant
+methods and explicitly deny `admin.*`, `team.*`, `apps.*` and
+`users.profile.set` for user-delegated bindings; deny wins over allow
+(`src/method_policy.rs:29`). The policy restricts Slack methods, not channels or
+message content; Slack scopes and membership still bound the selected account's
+reach. Missing policy retains unrestricted methods.
 
 **Implementation gap:** these two identity modes cannot yet share the proposed
 route. Current broker admission requires a broker selection and always sends the
@@ -44,8 +46,8 @@ claim F-003/F-004 and app cutovers have passed.
 
 Keep Socket Mode for app agents. Send `apps.connections.open` through a separate
 `slack-socket` HTTP route holding that agent's app-level token, then connect the
-returned WebSocket directly to Slack. The existing site matrix already exercises
-the HTTP method (`edge/evo-x2-1/locksmith/route_matrix.py:59` in layer8-proxy-site).
+returned WebSocket directly to Slack. An existing deployment route-matrix check
+already exercises the HTTP method.
 Locksmith does not proxy the WebSocket in this design. Its URL is a transient
 capability and must not be logged. The participant Web API policy's `apps.*` deny
 does not grant or configure the separate socket route.
@@ -66,8 +68,8 @@ Keep native MCP OAuth separate from Web API custody. The existing
 account, not the posting route's identity model. Its two fixed scopes,
 `search:read.public` and `channels:history`, do not satisfy the required full
 participant reach (`src/oauth/consent/slack.rs:8`). F-008 will try a declared
-custom contract and record Slack's acceptance or refusal; the herd Web API skill
-is the fallback. No live MCP eligibility is asserted here.
+custom contract and record Slack's acceptance or refusal; the agents' Web API
+skill is the fallback. No live MCP eligibility is asserted here.
 
 ## Consequences
 
@@ -87,9 +89,9 @@ cutovers or prove zone reachability.
 ## Alternatives considered
 
 A route per posting identity conflates workspace and account and duplicates
-workspace configuration. A route-wide method policy cannot distinguish John's
-participant methods from bot methods. Sharing raw Slack tokens with runtimes
-retains the custody problem. Tunneling WebSockets would require a new proxy
-contract beyond this rollout. Treating the MCP profile as workspace-only would
-remove its account identity check; keeping the explicit workspace/user assertion
-preserves that OAuth boundary.
+workspace configuration. A route-wide method policy cannot distinguish the
+operator's participant methods from bot methods. Sharing raw Slack tokens with
+runtimes retains the custody problem. Tunneling WebSockets would require a new
+proxy contract beyond this rollout. Treating the MCP profile as workspace-only
+would remove its account identity check; keeping the explicit workspace/user
+assertion preserves that OAuth boundary.

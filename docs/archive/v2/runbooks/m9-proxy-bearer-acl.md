@@ -35,7 +35,7 @@ If either is null, you are running an M0/M1-shape deployment and the v2.0.0 upgr
 The operator credential lets you issue per-agent tokens via the locksmith CLI. You only need this once per locksmith instance.
 
 ```bash
-# In the agent-locksmith deployment (e.g. layer8-proxy-site repo)
+# In the agent-locksmith deployment (e.g. your site configuration repo)
 ./scripts/bootstrap-operator.py
 # Stores hashed credential in operators.yaml; seals the wire token via
 # secrets.bootstrap.sh (systemd-creds on Linux, openssl on macOS dev).
@@ -56,7 +56,7 @@ LOCKSMITH_OP_TOKEN=$(./scripts/decrypt-creds.sh operator_token) \
 # Distribute it to the agent host (e.g. ~/.hermes/locksmith.token, mode 0600).
 ```
 
-The site repos `layer8-proxy-site` and `hermes-site` automate this via `register-agents.sh` driven by an `agents.yaml` manifest.
+A site configuration repository can automate this, for example with a `register-agents.sh` script driven by an `agents.yaml` manifest.
 
 > ⚠️ **Empty allowlist denies all tools.** `--allowlist ""` (or `--allowlist -` on `agent modify`) is treated as "no tools permitted" — every `/api/<tool>/...` request returns 403 `tool_not_allowed`. To grant unrestricted access, omit the `--allowlist` flag entirely.
 
@@ -182,5 +182,5 @@ The wire shape deliberately does NOT distinguish "no such agent" from "wrong sec
 
 - `WEM-217` (sealed at-rest token storage on agent hosts) — defers the agent's bearer token storage from `~/.hermes/locksmith.token` mode 0600 to OS-keychain / systemd-creds equivalents.
 - `WEM-218` (1Password Connect integration) — alternate distribution path for operator credentials and per-agent tokens.
-- `WEM-219` (mTLS as feature-flagged auth alternative) — make `auth_mode: mtls`/`both` first-class with end-to-end smoke coverage in the layer8-proxy stack.
+- `WEM-219` (mTLS as feature-flagged auth alternative) — make `auth_mode: mtls`/`both` first-class with end-to-end smoke coverage in the deployment stack.
 - `WEM-235` (RateLimiter) — first emitter for `AuthError::RateLimited`; the wire envelope is already in place (see TS-16 in `tests/auth.rs`).
