@@ -112,10 +112,11 @@ See [egress and inspection](egress-and-inspection.md) for what
 each egress mode enforces and what content inspection can and cannot catch.
 
 Steps 1–11 happen per request. Discovery (`/tools`, `/models`) and the
-skills (`/skill`, `/skill/{name}`) are not part of this flow: they read
-the catalog and never contact an upstream or resolve a credential (see
+skills (`/skill`, `/skill/{name}`) are not part of this flow. They read
+at most the catalog (`/skill/{name}` reads nothing) and never contact an
+upstream or resolve a credential (see
 [Agent guidance and service skills](#agent-guidance-and-service-skills-agent-414)).
- The audit row is the operator's
+The audit row is the operator's
 single source of truth for who-called-what-when. `/tools`, `/models` and
 personalized `/skill` show current finite eligibility and runtime activation.
 They can report `account_selected`, but never attest source health. A saved
@@ -249,8 +250,8 @@ A route's service is not a table: an operator who sets one stores it as
 
 Agent guidance is not state. The skill texts under `skills/` in the repo
 are embedded at build time (`src/skill.rs:10`, `src/skill.rs:24`), so each
-binary serves the text of its own version and a restart or upgrade is the
-only way it changes. Nothing in the database or the YAML config edits it.
+binary serves the text of its own version and only a new binary changes
+it. Nothing in the database or the YAML config edits it.
 
 ## What's transient (in-memory only)
 
@@ -399,9 +400,10 @@ decides which service a route fronts.
   `src/registrations/service.rs:89`) names an `http` route's service. An
   explicit `metadata.service` wins. Otherwise the upstream host decides
   (`api.github.com`, `slack.com`, `files.slack.com`, `api.linear.app`), and
-  then a codex profile. Native MCP routes never resolve. Route PUT and the
-  seed loader refuse a `metadata.service` outside the four values, or on a
-  native route, with 400 `invalid_metadata`.
+  then a codex profile. Native MCP routes never resolve. A
+  `metadata.service` outside the four values, or on a native route, is
+  refused: route PUT with 400 `invalid_metadata`, and a seed catalog holding
+  one stops the daemon at startup.
 - **Discovery fields.** `/tools` and `/models` add `service` and `skill` (the
   path `/skill/locksmith-<service>`) to each route that resolves
   (`src/registrations/api.rs:80`).
@@ -410,7 +412,7 @@ decides which service a route fronts.
   is auth-optional and `public, max-age=86400`. Any other name is 404
   `not_found`.
 - **The personalized `/skill`** reads both listings, tools and models
-  (`src/app.rs:632`). It lists model routes beside tool routes, names each
+  (`src/app.rs:651`). It lists model routes beside tool routes, names each
   route's service guide, and inlines each reachable service's skill once
   after the connection policy (`src/skill/personal.rs:127`).
 

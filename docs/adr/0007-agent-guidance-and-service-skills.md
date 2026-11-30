@@ -36,8 +36,9 @@ Agent Skills format (a `SKILL.md` with `name`, `description`, `license` and
 binary embeds the files at build time with `include_str!`: the generic skill
 from `skills/locksmith/SKILL.md` plus its `references/` (`src/skill.rs:10`),
 and each service skill from `skills/locksmith-<service>/SKILL.md`
-(`src/skill.rs:24`). A served skill is therefore the repo file, byte for byte,
-for the binary's version. `qa/tests/test_skills.py` checks the format, and its
+(`src/skill.rs:24`). A served service skill is therefore its repo file, byte
+for byte, for the binary's version; the generic skill is its files joined in a
+fixed order. `qa/tests/test_skills.py` checks the format, and its
 `metadata.version` must equal Cargo's version. A unit test fails when a
 directory under `skills/` has no row in the embedded table
 (`src/skill/tests.rs:492`).
@@ -51,12 +52,14 @@ no special case in the renderer.
 (`src/registrations/service.rs:89`) decides, for an `http` route only:
 
 1. An explicit `metadata.service` wins. It must be `codex`, `github`, `linear`
-   or `slack`. Route PUT and the seed loader refuse any other value, and any
-   value on a native MCP route, with 400 `bad_request` / `invalid_metadata`
-   before anything is stored (`src/registrations/service.rs:111`, called from
-   `src/registrations/api.rs:540` and `src/registrations/seed_loader.rs:198`).
+   or `slack`. Any other value, and any value on a native MCP route, is
+   refused before anything is stored (`src/registrations/service.rs:111`).
+   Route PUT answers 400 `bad_request` / `invalid_metadata`
+   (`src/registrations/api.rs:540`). The seed loader refuses the whole
+   catalog (`src/registrations/seed_loader.rs:198`), and the daemon does not
+   start.
 2. Otherwise the upstream host decides, by exact host, ASCII case-insensitive,
-   with no explicit port: `api.github.com` is github, `slack.com` and
+   with no explicit non-default port: `api.github.com` is github, `slack.com` and
    `files.slack.com` are slack, `api.linear.app` is linear
    (`src/registrations/service.rs:70`).
 3. Otherwise a route whose effective profile is codex is codex.
@@ -88,7 +91,7 @@ segment, `src/app.rs:522`), is 404 `not_found` with a fixed message that never
 echoes the name.
 
 **The personalized `/skill` inlines each service's skill once.** It reads both
-listings, tools and models (`src/app.rs:632`). Model routes get their own
+listings, tools and models (`src/app.rs:651`). Model routes get their own
 table and their request-policy subsections, like tool routes. A
 `#### Service guides` list names each listed route's service skill. After the
 connection policy, each service the agent has at least one listed route for
