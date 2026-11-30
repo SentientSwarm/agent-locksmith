@@ -201,6 +201,14 @@ def test_a_token_for_another_workspace_is_refused(journey, slack):
     status, doc = agent_call(j, j.var("CHAT_BOT_TOKEN"), API_ROUTE, "auth.test")
     assert status == 200 and doc["team_id"] == sl.TEAM_ID, doc
     assert slack.records[-1].header("authorization") == f"Bearer {sl.TOKEN}"
+    # The files route kept its key too: `&&` stopped the second set-key.
+    url = f"http://127.0.0.1:{j.var('LOCKSMITH_PORT')}/api/{FILES_ROUTE}{sl.FILE_PATH}"
+    req = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {j.var('CHAT_BOT_TOKEN')}"}
+    )
+    with urllib.request.urlopen(req, timeout=10) as res:
+        assert res.read().decode() == sl.FILE_TEXT
+    assert slack.records[-1].header("authorization") == f"Bearer {sl.TOKEN}"
     # Rotating with a token of the right workspace seals it on both routes.
     write_secret(j, "slack-token", sl.TOKEN)
     out = j.run("rotate").out

@@ -23,7 +23,8 @@ One Slack token sits on a route named `slack-<workspace>` as the route's key.
 Every agent on the route uses it. The route declares the workspace's team id
 with `--slack-team-id`. Before Locksmith seals a token, it calls Slack's
 `auth.test` with it. A token from another workspace is refused with
-`400 slack_workspace_mismatch`, and nothing is stored.
+`400 slack_workspace_mismatch`, and nothing is stored. A revoked or invalid
+token, or an unreachable Slack, gives `502 slack_workspace_check_failed`.
 
 The token decides who the agents are on Slack:
 
@@ -31,7 +32,7 @@ The token decides who the agents are on Slack:
   show that person's name. It reaches every channel and direct message that
   person can read. Use it for agents that act for you.
 - A **bot token** (`xoxb-`) acts as the Slack app. Posts show the app's name.
-  It reaches only the channels the app was invited to. Use it for shared or
+  It reads history only in channels the app was invited to. Use it for shared or
   team-facing agents.
 
 A user token widens the most: agents read and post as you everywhere. Fence
@@ -75,7 +76,8 @@ workspace and the user at consent. The `slack-confidential-v1` profile asks
 for two scopes, `search:read.public` and `channels:history`, so agents can
 search and read but can't post.
 [Confidential Slack OAuth accounts](../operator/slack-oauth.md) sets it up.
-Agents call it through `/mcp/<name>`, not the Web API skill.
+Agents call it through `/mcp/<name>`, not the Web API skill. This mode is
+not yet tested against live Slack.
 
 ### Socket Mode
 
@@ -90,6 +92,8 @@ Before you start, you need:
 
 - Locksmith running with the sealing key, as in
   [journey 3](../guide/03-credential-custody.md#start-the-daemon-with-the-key).
+- `LOCKSMITH_PORT` set to the agent port, as in
+  [journey 1](../guide/01-install.md).
 - The operator CLI, `curl` and `jq`.
 - A Slack app installed in the workspace, with the scopes in
   [Permissions](#permissions).
@@ -153,6 +157,9 @@ The files host has no `auth.test`, so this route declares no team id.
 
 ### Step 5/7: Seal the same token on the files route
 
+Run this step only after Step 3 succeeded. The files route has no workspace
+check, so Step 3 is the token's only check.
+
 <!-- uat:step files-key -->
 ```sh
 locksmith tool set-key "$SLACK_FILES_ROUTE" < "$LOCKSMITH_HOME/slack-token"
@@ -178,7 +185,7 @@ locksmith agent set-credential "$CHAT_BOT_ID" "$SLACK_ROUTE" --broker > /dev/nul
 locksmith agent set-credential "$CHAT_BOT_ID" "$SLACK_FILES_ROUTE" --broker > /dev/null
 locksmith agent method-policy "$CHAT_BOT_ID" "$SLACK_ROUTE" \
   --allow 'auth.test,conversations.*,chat.*,reactions.*,files.*,users.*,search.*,pins.*' \
-  --deny 'admin.*,apps.*,team.*,users.profile.set' > /dev/null
+  --deny 'admin.*,apps.*,team.*,users.profile.set,chat.delete' > /dev/null
 ```
 
 Hand the agent its token, then delete `chat-bot.json`. Narrow the allow list
@@ -262,13 +269,14 @@ routes:
 
 <!-- uat:step rotate -->
 ```sh
-locksmith tool set-key "$SLACK_ROUTE" < "$LOCKSMITH_HOME/slack-token"
-locksmith tool set-key "$SLACK_FILES_ROUTE" < "$LOCKSMITH_HOME/slack-token"
+locksmith tool set-key "$SLACK_ROUTE" < "$LOCKSMITH_HOME/slack-token" \
+  && locksmith tool set-key "$SLACK_FILES_ROUTE" < "$LOCKSMITH_HOME/slack-token"
 ```
 
-Agents need no change. If the new token belongs to another workspace, the
-first command fails with `400 slack_workspace_mismatch`. The old key stays
-sealed and keeps working. For an app agent, rerun its `set-credential` line.
+Agents need no change. The files route has no check of its own, so the `&&`
+seals it only after the Web API route's check passes. If the new token
+belongs to another workspace, the first command fails with
+`400 slack_workspace_mismatch`. Both old keys stay sealed and keep working. For an app agent, rerun its `set-credential` line.
 
 ## Permissions
 
@@ -282,7 +290,7 @@ entry is the one Step 7 allows.
 | Search messages | `search.messages` | `search:read`, user tokens only | `search.*` |
 | Post a message | `chat.postMessage` | `chat:write` | `chat.*` |
 | React to a message | `reactions.add` | `reactions:write` | `reactions.*` |
-| Upload a file | `files.getUploadURLExternal`, then `files.completeUploadExternal` | `files:write` | `files.*` |
+| Upload a file | `files.getUploadURLExternal`, a `POST` of the bytes to the returned `upload_url`, then `files.completeUploadExternal` | `files:write` | `files.*`; the `POST` goes to `files.slack.com` directly, not through a route |
 | Download a file | `GET` the file's `url_private` through the files route | `files:read` | none; the files route allows `GET /files-pri/**` |
 | Check the token's identity | `auth.test` | none | `auth.test` |
 | Change workspace settings or apps | `admin.*`, `team.*`, `apps.*` | admin scopes | refused by the deny list |
@@ -294,20 +302,23 @@ A method the policy refuses returns `403 method_not_allowed` and writes a
 
 - **Slack errors arrive as HTTP `200`.** The body carries `"ok": false` and
   an `error`, such as `missing_scope`. Locksmith passes it through.
-- **Two different `403`s.** Locksmith's refusal carries `error.code`.
-  Slack's own errors carry `error` as a string.
+- **Locksmith's refusals are HTTP `403`.** Their body carries
+  `error.code`. Slack's errors carry `error` as a string instead.
 - **Bot tokens can't search.** `search.messages` needs a user token.
 - **Bots see only channels they joined.** Invite the app to a channel, or
   Slack answers `not_in_channel`.
-- **Agents share the token's rate limit.** Slack limits each method per
-  token and answers `429` with `Retry-After`. Every agent on a broker route
+- **Agents share one rate limit.** Slack limits each method per app and
+  workspace, and answers `429` with `Retry-After`. Every agent on a broker route
   counts against one limit.
 - **The team id is fixed.** Locksmith refuses to add, change or remove
   `--slack-team-id` on an existing route. Create a new route instead.
-- **Method names are literal.** Locksmith refuses `%`-escapes, extra slashes
-  and trailing segments after the method name.
-- **A policy blocks switching backends.** Clear every method policy on the
-  route before you switch its backend.
+- **Method names are literal.** With a method policy, Locksmith refuses
+  `%`-escapes, extra slashes and trailing segments after the method name.
+- **Slack routes can't switch backends.** A route with a team id refuses
+  every switch with `409 slack_workspace_backend_unsupported`. Create a new
+  route instead.
+- **File names must be plain.** The files route's request policy refuses a
+  path with a `%`-escape, so a file name Slack escapes can't download.
 
 ## Checklist
 
