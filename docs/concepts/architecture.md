@@ -70,8 +70,9 @@ When an agent calls `POST /api/anthropic/v1/messages` with
      Policy checks, in this order, both read in that same snapshot and both
      before the rate limit, credential resolution or dispatch:
      a. Optional route request policy (AGENT-412): method + canonical path
-        against allow/deny rules; deny wins. Outside it → 403
-        request_not_allowed; invalid stored policy → 503 request_policy_invalid.
+        against allow/deny rules; deny wins. Outside it, a method-override
+        header or a non-canonical path → 403 request_not_allowed; invalid
+        stored policy → 503 request_policy_invalid.
      b. Optional per-binding upstream method policy: deny wins;
         unlisted/nonliteral methods → 403 method_not_allowed.
      Absent policies are unrestricted.
@@ -351,12 +352,14 @@ Who owns what:
 - **The operator** sets, shows and clears the policy live, through
   `locksmith tool|model request-policy` or
   `/admin/operator/{tools,models}/{name}/request-policy` on the admin socket or
-  admin HTTPS. Each write replaces the whole policy and writes a
-  `request_policy_changed` audit row.
+  admin HTTPS. Each write replaces the whole policy, and each write or
+  refused write on an existing route writes a `request_policy_changed` audit
+  row (`denied` with `details.code` when refused).
 - **The route** owns the policy, not a binding: it applies to every agent the
   route admits, including bindings added later. It lives in
   `route_request_policies` (migration 0030), one row per route, removed only by
-  a clear or by deleting the route. Route PUT, disable/enable, key rotation,
+  a clear or by deleting an operator-owned route (a delete only disables a
+  route still flagged as seeded, so its policy stays). Route PUT, disable/enable, key rotation,
   seed reload, backend switches and restarts keep it. Changing the route's
   protocol away from `http` is refused (409 `request_policy_present`) until the
   policy is cleared.
@@ -369,17 +372,20 @@ Who owns what:
   trailing slash, or a request with a method-override header, is refused. A stored policy that
   no longer validates fails closed with 503 `request_policy_invalid`, and the
   route drops out of discovery until the operator sets or clears it.
-- **Agents** see the policy as `request_policy` in `/tools` and `/models`. For
-  tool routes, the personalized `/skill` adds a "Request policy for
-  `<connection>`" subsection after the HTTP connections table: "Allowed
-  requests", plus "Refused requests" when there are deny rules.
+- **Agents** see the policy as `request_policy` in `/tools` and `/models`.
+  The personalized `/skill` adds a "Request policy for `<connection>`"
+  subsection after the HTTP connections table for a tool route, or after the
+  Model connections table for a model route: "Allowed requests", plus
+  "Refused requests" when there are deny rules.
 
 No new process, listener or network connection is involved. The fence sees
 only method and path, so it can't tell GraphQL reads from writes (all
 `POST /graphql`) or see a body or query parameter that overrides the method
 (`_method` on a `POST`). A deny fence holds only against the paths it names,
-so it must name every upstream alias for a resource, and deny rules must end
-in `**` where the upstream accepts `/` inside a parameter. See
+so it must name every upstream alias or case variant for a resource (literals
+match case-sensitively), and deny rules must end in `**` where the upstream
+accepts `/` inside a parameter. Locksmith never follows an upstream redirect,
+so a 3xx can't carry an allowed request on to a path the policy refuses. See
 [ADR-0006](../adr/0006-route-request-policy.md) for the contract, its limits
 and the alternatives considered.
 

@@ -631,9 +631,10 @@ unexpected depth is refused. The policy sees only the method and path, not
 the body. A GraphQL endpoint takes every query and mutation as `POST` to
 one path, so a deny fence cannot tell a read from a write there; deny the
 endpoint (`--deny 'POST /graphql'`) if the fence must hold. For the same
-reason a form field that overrides the method (`_method=DELETE` in a
-form-encoded `POST`, honoured by some web frameworks) is invisible to the
-policy.
+reason a form field or query parameter that overrides the method
+(`_method=DELETE` in a form-encoded `POST` body, or `?_method=DELETE` on
+the URL, honoured by some web frameworks) is invisible to the policy: the
+query string is not matched either.
 
 **Aliases and case.** Rules match the literal path the agent sends. An
 upstream that serves the same resource under a second path, or matches
@@ -672,8 +673,8 @@ line), nothing is sent upstream, and the route is left out of `/tools`,
 `request_policy_invalid: true`; set or clear the policy to recover.
 
 **Discovery.** Agents see the policy as `request_policy: {allow, deny}` on
-the route's `/tools` or `/models` entry, and tool routes get a "Request
-policy for `<connection>`" subsection in the personalized `/skill` (see
+the route's `/tools` or `/models` entry, and tool and model routes get a
+"Request policy for `<connection>`" subsection in the personalized `/skill` (see
 the [skill reference](skill-reference.md#http-operations-and-repair)).
 
 **Admin API.** `PUT`, `GET` and `DELETE
@@ -688,8 +689,10 @@ curl -fsS --unix-socket "$LOCKSMITH_SOCKET" -X PUT \
 ```
 
 All three answer `{"registration": "<name>", "request_policy": <policy or
-null>}`; clearing a route with no policy succeeds too. Errors: 400
-`invalid_request_policy` (bad JSON, a missing or empty `allow`, an unknown
+null>}`; a `GET` of a stored policy that no longer validates answers
+`request_policy: null` with `request_policy_invalid: true`. Clearing a
+route with no policy succeeds too. Errors: 400
+`invalid_request_policy` (bad JSON or a field of the wrong type, a missing or empty `allow`, an unknown
 field at any level, or a rule outside the syntax or bounds), 404 `unknown_name`, 409 `wrong_kind` (a
 model under `tools`, a tool under `models`, or an `infra` registration,
 which has no agent surface), 400 `request_policy_unsupported` (a native

@@ -50,16 +50,16 @@ $EDITOR "$LOCKSMITH_HOME/github-token"
 ```
 
 Name the organization and repository you want checks for. The examples use
-`example-org/demo` and one commit on it; use your own. Route names take
-only lower-case letters, digits and `-`, so lower-case the organization in
-`CHECKS_ROUTE` if it has capitals, but keep `GITHUB_ORG` spelled exactly as
-GitHub does: policy paths match case-sensitively.
+`example-org/demo` and one commit on it; use your own. Keep `GITHUB_ORG`
+spelled exactly as GitHub does, capitals included: policy paths match
+case-sensitively. Route names take only lower-case letters, digits and `-`,
+so the last line lower-cases the organization for `CHECKS_ROUTE`:
 
 <!-- uat:step names -->
 ```sh
 export GITHUB_ORG="example-org" GITHUB_REPO="demo"
 export COMMIT_SHA="3f1c9e0d5b7a2c4e6f8091a3b5c7d9e1f2a4b6c8"
-export CHECKS_ROUTE="github-checks-$GITHUB_ORG"
+export CHECKS_ROUTE="github-checks-$(printf '%s' "$GITHUB_ORG" | tr '[:upper:]' '[:lower:]')"
 ```
 
 ## Create the route and seal the token
@@ -187,7 +187,7 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST \
 
 ![403 request_not_allowed](img/11-route-request-policy/refused.svg)
 
-Each refusal is a `request_policy_denied` row in the audit, with the reason
+Each request-policy refusal (403 `request_not_allowed`) is a `request_policy_denied` row in the audit, with the reason
 (`not_allowed` here) and never the query, headers or body:
 
 <!-- uat:step audit -->

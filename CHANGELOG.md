@@ -885,25 +885,27 @@ forward. Read Upgrading, below, before you install it.
   or model route to the methods and paths agents may call through it,
   so a broad credential, such as a classic GitHub token, reaches only
   part of its API. `locksmith tool|model request-policy <route> --allow
-  '<METHODS> <PATH>' [--deny ...]` sets the policy (`--show` and
-  `--clear` read and remove it); the admin API is `PUT`, `GET` and
-  `DELETE /admin/operator/{tools,models}/{name}/request-policy`. Paths
-  are literal segments, `*` for one segment and a final `**`; no regex.
-  A request must match an allow rule and no deny rule (deny wins), and
-  its path must already be canonical. Otherwise it gets 403
-  `request_not_allowed` before any rate limit, credential resolution or
-  upstream work, with a `request_policy_denied` audit row and an
-  operational-log line. A stored policy that no longer validates fails
-  closed with 503 `request_policy_invalid`. Agents see the policy as
-  `request_policy` on the route's `/tools` or `/models` entry, and a tool
-  route's policy also appears in the personalized `/skill`. Writes are refused with 400
-  `invalid_request_policy` or `request_policy_unsupported` (native MCP
-  routes), and changing a route's protocol while it has a policy with
-  409 `request_policy_present`. Changes apply live and are audited as
-  `request_policy_changed`. Migration 0030 adds the
-  `route_request_policies` table. See the
+  '<METHODS> <PATH>' [--deny ...]` sets the policy, `--show` and
+  `--clear` read and remove it, and the admin API is
+  `/admin/operator/{tools,models}/{name}/request-policy`. Changes apply
+  live. Paths are
+  literal segments, `*` for one segment and a final `**`. A request must
+  match an allow rule and no deny rule, on a canonical path; otherwise
+  it gets 403 `request_not_allowed` and a `request_policy_denied` audit
+  row before any credential or upstream work. Agents see the policy in
+  `/tools`, `/models` and the personalized `/skill`.
+  Migration 0030 adds the `route_request_policies` table. See the
   [reference](docs/reference/cli-reference.md#route-request-policy) and
   [journey 11](docs/guide/11-route-request-policy.md).
+- A stored request policy that no longer validates fails closed with 503
+  `request_policy_invalid`, and its route drops out of `/tools`,
+  `/models` and `/skill` until the operator sets or clears the policy
+  (AGENT-412).
+- Request policy writes are refused with 400 `invalid_request_policy`,
+  or `request_policy_unsupported` on a native MCP route. A route `put`
+  that changes the protocol of a route with a policy is refused with 409
+  `request_policy_present`. Each write on an existing route, accepted or
+  refused, is audited as `request_policy_changed` (AGENT-412).
 - Content inspection (AGENT-262). An `inspection:` config block gives a
   route request and response scanners with a verdict on a hit (`pass`,
   `flag`, `redact` or `block`) and a choice of failing open or closed.

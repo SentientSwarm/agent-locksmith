@@ -22,31 +22,34 @@ per binding, so a new binding starts unrestricted.
 
 **The route owns the policy.** An operator sets at most one policy per HTTP tool
 or model route, stored in its own table, `route_request_policies`, keyed by the
-route name with `ON DELETE CASCADE` (`migrations/0030_route_request_policies.sql:5`).
-The restriction belongs to the credential, and a broker route holds that
-credential once for every agent: a per-binding policy would have to be repeated
-for each agent, and a binding added later would be unrestricted, which is the
-wrong default for a broad token. A separate table, not a `registrations` column
-or `metadata`, because route PUT rewrites the whole row and would overwrite the
-policy and flip the route's activation. The policy is set, shown and cleared live
-through `PUT`/`GET`/`DELETE /admin/operator/{tools,models}/{name}/request-policy`
-and `locksmith tool|model request-policy`. Only tool and model routes have
-these paths: infra registrations have no agent surface, so there is no infra
+route name with `ON DELETE CASCADE`
+(`migrations/0030_route_request_policies.sql:5-6`). The restriction belongs to
+the credential, and a broker route holds that credential once for every agent: a
+per-binding policy would have to be repeated for each agent, and a binding added
+later would be unrestricted, which is the wrong default for a broad token. A
+separate table, not a `registrations` column or `metadata`, because route PUT
+rewrites the whole row and would overwrite the policy and flip the route's
+activation. The policy is set, shown and cleared live through
+`PUT`/`GET`/`DELETE /admin/operator/{tools,models}/{name}/request-policy` and
+`locksmith tool|model request-policy`. Only tool and model routes have these
+paths: infra registrations have no agent surface, so there is no infra
 request-policy path, and an infra name under `tools` or `models` is refused with
 409 `wrong_kind`. Native MCP routes (`mcp_streamable_http`) have no `/api` path
 and are refused with 400 `request_policy_unsupported`.
 
 **Pattern language.** A policy is `allow` and optional `deny` lists of rules;
-each rule is a method set and a path pattern (`src/request_policy.rs:31`).
+each rule is a method set and a path pattern (`src/request_policy.rs:31-42`).
 Methods come from GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, or `*` for all
-seven; HEAD is not implied by GET. A path is absolute and made of literal
-segments (RFC 3986 unreserved characters only, never `.` or `..`), `*` for
-exactly one whole non-empty segment, and `**` as the last segment only, for zero
-or more remaining segments. No partial wildcards, no `**` in the middle, no
-regex, no general glob, no new dependency. Bounds: 64 rules in total, 512 bytes
-and 32 segments per path. `allow` must hold at least one rule; a route that
-should allow nothing is disabled instead. The same bounded parser validates at
-write (400 `invalid_request_policy`) and again at read.
+seven, which must then be the rule's only method entry; HEAD is not implied by
+GET, and a request with a method outside these seven never matches. A path is
+absolute and made of literal segments (RFC 3986 unreserved characters only,
+never `.` or `..`), `*` for exactly one whole non-empty segment, and `**` as the
+last segment only, for zero or more remaining segments. No partial wildcards, no
+`**` in the middle, no regex, no general glob, no new dependency. Bounds: 64
+rules in total, 512 bytes and 32 segments per path. `allow` must hold at least
+one rule; a route that should allow nothing is disabled instead. The same
+bounded parser validates at write (400 `invalid_request_policy`) and again at
+read.
 
 **Deny wins.** A request passes only if it matches at least one `allow` rule and
 no `deny` rule (`src/request_policy.rs:163`), as in ADR-0001. A deny-only fence
@@ -64,8 +67,9 @@ since some upstreams honour them and would turn an allowed GET into a write.
 Locksmith never guesses how an upstream decodes a path, so an encoded alias
 (`hook%73` for `hooks`) can't slip past a deny rule.
 
-**Order and composition.** The route policy runs at admission, after the grant,
-activation and binding-presence checks and before the binding method policy;
+**Order and composition.** The route policy runs at admission, after the
+agent-active, grant, disabled-or-not-HTTP, activation and binding-presence
+checks (`src/proxy/admission.rs:28-59`) and before the binding method policy;
 both must allow (`src/proxy/policy.rs:13`, called from
 `src/proxy/admission.rs:60`). Both run before the rate limit
 (`src/proxy.rs:535`), before any credential is resolved or injected and before
@@ -84,8 +88,8 @@ subject to the policy.
 **Invalid state fails closed.** A stored policy that no longer parses or
 validates answers 503 `request_policy_invalid` (`availability_error`). The
 request's audit row has status 503, decision `denied` and `details.cause:
-request_policy_invalid`, an Error operational-log line is written, and nothing
-is sent upstream
+request_policy_invalid`; unlike the 403 refusal it is not a `security` row. An
+Error operational-log line is written, and nothing is sent upstream
 (`src/proxy/policy.rs:127`). The route is left out of `/tools`, `/models` and
 `/skill` while it is invalid. The code is the policy's own, not the binding
 policy's `credential_unresolved`, so the cause is visible. `GET` reports
@@ -102,14 +106,17 @@ changing an HTTP route's protocol away from `http` while it has a policy is
 refused with 409 `request_policy_present` by a `BEFORE UPDATE OF protocol`
 trigger (`migrations/0030_route_request_policies.sql:14`), so a policy never
 sits unenforced on a native route. Only a clear (admin `DELETE` or `--clear`)
-or deleting the route removes it.
+or deleting the route removes it, and deleting a route only removes its row
+when the route is operator-owned. A route still flagged as seeded (`seed: true`
+in `tool get`) is only disabled by a delete, so its policy stays and applies
+again after enable.
 
 **Agents see the policy.** `/tools` and `/models` add `request_policy: {allow,
-deny}` to each HTTP entry that has one. For tool routes, the personalized
-`/skill` adds a "Request policy for `<connection>`" subsection after the HTTP
-connections table: "Allowed requests", plus "Refused requests" when there are
-deny rules. `/skill` lists tool connections only, so a model route's policy
-shows in `/models`. Both come from the stored policy, so they can't drift from
+deny}` to each HTTP entry that has one. The personalized `/skill` adds a
+"Request policy for `<connection>`" subsection after the HTTP connections
+table for a tool route, or after the Model connections table for a model
+route: "Allowed requests", plus "Refused requests" when there are deny rules.
+Both come from the stored policy, so they can't drift from
 enforcement.
 
 ## Consequences
@@ -134,9 +141,10 @@ The fence sees only the method and the path. Four costs follow:
   every alias. A body or query parameter that overrides the method
   (`_method` on a `POST`) is invisible, like GraphQL. Override headers are
   compared case-insensitively with `_` read as `-`, as CGI-style servers fold
-  them. An alias or case variant that no allow pattern matches is refused; a
-  body or query method override passes wherever the allow list permits
-  `POST`.
+  them. An alias or case variant that no allow pattern matches is refused. A
+  body or query method override passes wherever the method that carries it
+  (usually `POST`) passes: an allow rule matches it, no deny rule does, and
+  no binding method policy refuses it.
 - **Deny patterns end in `**` wherever the upstream accepts `/` inside a
   parameter.** A mid-path `*` matches one segment, so a deny rule like
   `PUT /repos/*/*/branches/*/protection` misses a branch named `feature/x`.
@@ -153,8 +161,13 @@ A deleted and recreated route starts without a policy. The migration 0009
 triggers have also removed its grants and bindings by then, so no agent can call
 it until the operator re-grants; the operator re-applies the policy before that.
 
-Operator changes are audited as `request_policy_changed`; refusals are audited
-without the query string, headers or credential.
+Operator writes on an existing route, accepted or refused, are audited as
+`request_policy_changed` (a database error while looking the route up writes no
+row); an accepted PUT's row carries the full rules in `details.request_policy`,
+and a refused one adds `details.code`. Request refusals are audited without the
+query string, headers or credential. Locksmith never follows an upstream
+redirect (`src/client_pool.rs:228`), so a redirect can't carry an allowed
+request to a path the policy would refuse.
 
 ## Alternatives considered
 

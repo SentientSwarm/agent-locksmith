@@ -46,7 +46,7 @@ Proxy-path types and codes are listed in the [wire contract](wire-contract.md#er
 | 400 | `bad_request` | `invalid_name` | Admin operation used a registration name that fails name validation. |
 | 400 | `bad_request` | `invalid_metadata` | Registration metadata fails per-kind validation. |
 | 400 | `bad_request` | `invalid_mcp` | Native MCP registration config is invalid. See [native setup](../operator/native-mcp.md). |
-| 400 | `bad_request` | `invalid_request_policy` | A route request policy write (`PUT /admin/operator/{tools,models}/{name}/request-policy`) is not valid JSON, has an unknown field, or breaks the rule syntax or bounds. Nothing is stored. |
+| 400 | `bad_request` | `invalid_request_policy` | A route request policy write (`PUT /admin/operator/{tools,models}/{name}/request-policy`) is not a policy object (bad JSON or a field of the wrong type), has a missing or empty `allow` list, has an unknown field at any level, or breaks the rule syntax or bounds. Nothing is stored. |
 | 400 | `bad_request` | `request_policy_unsupported` | A request policy read or write names a native MCP route, which has no `/api` path. |
 | 409 | `conflict` | `request_policy_present` | A route `put` would change the protocol of a route that has a request policy away from `http`. Clear the policy first; nothing changes. |
 | 400 / 404 / 409 / 428 / 503 | `bad_request` / `not_found` / `conflict` / `precondition_required` / `unavailable` | `definition_invalid` / `definition_not_found` / `definition_conflict` / `definition_precondition_required` / `definition_unavailable` | Integration definition operations. See [integration definitions](../operator/integration-definitions.md). |

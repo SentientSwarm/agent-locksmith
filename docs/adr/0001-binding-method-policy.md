@@ -30,7 +30,7 @@ explicit refusal instead of extending that stash. See
 Read it with the binding and grants in the admission snapshot
 (`src/registrations/admission.rs:64`). Reject unmatched, denied or nonliteral
 method segments before resolving credentials or dispatching upstream
-(`src/proxy/admission.rs:70`). Deny wins; absent policy permits every method.
+(`src/proxy/policy.rs:31`). Deny wins; absent policy permits every method.
 Pattern parsing is bounded and deliberately excludes general globs and regexes
 (`src/method_policy.rs:6`). Persisted invalid policies fail admission closed.
 

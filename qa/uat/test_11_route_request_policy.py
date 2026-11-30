@@ -118,3 +118,31 @@ def test_a_write_is_refused_before_dispatch(journey, stub):
     assert stub.count() == before
     out = journey.run("audit").out
     assert "request_policy_denied" in out and "not_allowed" in out
+
+
+@case(4, kind="corner", covers=["names", "route"])
+def test_an_org_with_capitals_gets_a_lower_case_route(journey, stub):
+    """AGENT-423: the page's own `names` and `route` steps, with an organization
+    spelled with capitals. The route name is lower-cased; GITHUB_ORG keeps its case."""
+    names = journey.page.step("names").code
+    assert 'GITHUB_ORG="example-org"' in names, names
+    names = names.replace('GITHUB_ORG="example-org"', 'GITHUB_ORG="Example-Org-Two"')
+    route = journey.page.step("route").code
+    out = journey.sh(
+        f'{names}\n{route}\necho "route=$CHECKS_ROUTE org=$GITHUB_ORG"\n'
+        'locksmith --format json tool get "$CHECKS_ROUTE"'
+    )
+    assert out.code == 0, out.out
+    assert "route=github-checks-example-org-two org=Example-Org-Two" in out.out
+    assert '"name": "github-checks-example-org-two"' in out.out or (
+        '"name":"github-checks-example-org-two"' in out.out
+    ), out.out
+    assert "Example-Org-Two" in out.out  # the description keeps GitHub's spelling
+    assert TOKEN not in out.out
+    # Without the lower-casing step the route name is refused.
+    raw = journey.sh(
+        "locksmith tool put github-checks-Example-Org-Two "
+        '--upstream "$GITHUB_API_URL" --auth none --broker --egress direct'
+    )
+    assert raw.code != 0, raw.out
+    assert "invalid_name" in raw.out, raw.out

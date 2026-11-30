@@ -258,16 +258,18 @@ The provider call. Locksmith:
 3. Looks up the registration in the catalog.
 4. Requires an explicit `(agent, registration)` binding, including `none`.
    Missing selection denies with 403 before dispatch; no registration default.
-   If the route has a request policy, the method and canonical path must
+5. If the route has a request policy, the method and canonical path must
    match it and no method-override header may be sent (403
-   `request_not_allowed`), then any binding method policy
-   (403 `method_not_allowed`); both run before the rate limit and before
-   any credential is resolved.
-5. Resolves only the selected source; unavailable sources deny with 503.
+   `request_not_allowed`).
+6. If the agent's binding has a method policy, it must allow the method
+   segment (403 `method_not_allowed`), whether or not the route has a
+   request policy. Steps 5 and 6 run before the rate limit and before any
+   credential is resolved.
+7. Resolves only the selected source; unavailable sources deny with 503.
    Strips agent-supplied auth and injects only that selected credential.
-6. Forwards to the registration's `upstream + /{*path}`.
-7. Streams the response back.
-8. Audits.
+8. Forwards to the registration's `upstream + /{*path}`.
+9. Streams the response back.
+10. Audits.
 
 `/api/{tool_name}/` reaches `upstream + /` and `/api/{tool_name}` the
 `upstream` URL exactly (query kept in both), through the same steps. Use them
@@ -370,7 +372,7 @@ Every error locksmith generates on the proxy path renders as:
 ```json
 {
   "error": {
-    "type": "...",     // auth_error | authz_error | authorization_error | not_found | bad_request | payload_too_large | availability_error | upstream_error | timeout | response_size_exceeded | response_content_type_disallowed
+    "type": "...",     // auth_error | authz_error | authorization_error | not_found | bad_request | payload_too_large | rate_limit_error | availability_error | egress_error | inspection_error | upstream_error | timeout | response_size_exceeded | response_content_type_disallowed
     "code": "...",     // specific machine-readable code
     "message": "..."   // human-readable explanation
   }
@@ -392,12 +394,18 @@ Codes:
 | 403 | `authz_error` | `tool_not_allowed` | ACL denies, or no explicit account binding; audit distinguishes the cause. |
 | 403 | `authorization_error` | `method_not_allowed` | The agent's binding has an [upstream method policy](cli-reference.md#upstream-method-policy) that refuses the method segment. Nothing is sent. |
 | 403 | `authorization_error` | `request_not_allowed` | The route's request policy refuses the method or path: no `allow` rule matches, a `deny` rule matches, the path is not canonical (a `%`-escape, a character outside `A-Z a-z 0-9 - . _ ~`, an empty, `.` or `..` segment, a trailing slash or the bare route root) or a method-override header was sent. Nothing is sent. |
+| 403 | `inspection_error` | `inspection_blocked` | A request inspection rule with verdict `block` matched, or, on a route set to fail closed, the request body could not be judged (a scanner timed out or failed, or the body was compressed or oversized). Nothing is sent. See [journey 10](../guide/10-egress-inspection-limits.md). |
 | 404 | `not_found` | `tool_not_found` | Allowlisted name that is not registered or not enabled. |
 | 413 | `payload_too_large` | `codex_body_too_large` | Codex `/responses` request body over the route's `body_limit_bytes`. Nothing is sent. |
+| 429 | `rate_limit_error` | `rate_limited` | The agent's [rate limit](cli-reference.md#rate-limits) on this route (requests a minute or requests in flight) is used up; `Retry-After` gives the seconds to wait. Nothing is sent. |
 | 502 | `upstream_error` | `upstream_error` | Upstream unreachable, the request to it failed, or its response body could not be read. |
 | 502 | `response_content_type_disallowed` | `response_content_type_disallowed` | M7 content-type allowlist rejected the response. |
 | 502 | `response_size_exceeded` | `response_size_exceeded` | M7 size cap exceeded on a buffered response (redaction configured). Streamed responses are truncated instead; see below. |
+| 502 | `inspection_error` | `inspection_blocked` | A response inspection rule with verdict `block` matched, or, on a route set to fail closed, the response could not be judged (a scanner timed out or failed, or the body was compressed, oversized or an unscanned stream). The upstream response is not passed on. |
+| 503 | `egress_error` | `egress_proxy_unconfigured` | The route needs an egress proxy and none is configured; an `egress_unenforced` security audit row is written. Nothing is sent. |
+| 503 | `egress_error` | `upstream_client_unavailable` | The upstream HTTP client for the route could not be built. Nothing is sent. |
 | 503 | `availability_error` | `request_policy_invalid` | The route's stored request policy no longer validates; the route fails closed and is left out of discovery until the operator sets or clears it. Nothing is sent. |
+| 503 | `availability_error` | `backend_unavailable` | The route's broker failed its last health probe. Nothing is sent. |
 | 503 | `availability_error` | `connection_not_active` | Registration is not active in the running daemon (for example, persisted and runtime state differ). |
 | 503 | `auth_error` | `credential_unresolved` | Selected source unavailable; no alternate/default dispatch. |
 | 503 | `availability_error` | `audit_unavailable` | The database is not taking writes, so the request's audit row could not be written; refused before dispatch. `/readyz` reports `database_unwritable` until a write succeeds. |
@@ -462,7 +470,7 @@ an operator credential. They are listed because they change what an agent's
 | Route | Effect |
 |---|---|
 | `PUT /admin/operator/tools/{name}/request-policy` | Set a tool route's request policy (body `{"allow": [...], "deny": [...]}`). |
-| `GET /admin/operator/tools/{name}/request-policy` | Show it (`request_policy`, or `null`). |
+| `GET /admin/operator/tools/{name}/request-policy` | Show it (`request_policy`, or `null`; a stored policy that no longer validates shows `null` with `request_policy_invalid: true`). |
 | `DELETE /admin/operator/tools/{name}/request-policy` | Clear it; the route is no longer restricted by a route policy. |
 | `PUT`, `GET`, `DELETE /admin/operator/models/{name}/request-policy` | The same for a model route. |
 | `PUT /admin/operator/tools/{name}`, `PUT /admin/operator/models/{name}` | A route's `metadata.service` sets the `service` and `skill` its discovery entry shows. A value other than `codex`, `github`, `linear` or `slack`, or one on a native MCP route, is refused with 400 `invalid_metadata`. |
