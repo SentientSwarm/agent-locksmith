@@ -120,13 +120,21 @@ paths with the owner as a literal segment, or a main route that allows
 everything except a deny list of destructive and administrative calls. Routes
 without a policy behave exactly as before; an upgrade adds none.
 
-The fence sees only the method and the path. Three costs follow:
+The fence sees only the method and the path. Four costs follow:
 
 - **GraphQL is outside it.** Every GraphQL query and mutation is `POST` to one
   path, so a path deny list can't tell a read from a write there. An operator
   who needs a deny fence to hold denies `POST /graphql` (or the upstream's
   equivalent), at the cost of every client feature that uses it. Request-body
   rules are out of scope.
+- **A deny fence holds only against the paths it names.** An upstream that
+  serves one resource under two paths (GitHub's `/repositories/<id>/...`
+  beside `/repos/<owner>/<repo>/...`) or matches paths case-insensitively can
+  be reached around a deny rule that names one form, so a fence must deny
+  every alias. A body field that overrides the method (`_method` in a
+  form-encoded `POST`) is invisible, like GraphQL. Override headers are
+  compared case-insensitively with `_` read as `-`, as CGI-style servers fold
+  them. Allow lists fail closed against all of these.
 - **Deny patterns end in `**` wherever the upstream accepts `/` inside a
   parameter.** A mid-path `*` matches one segment, so a deny rule like
   `PUT /repos/*/*/branches/*/protection` misses a branch named `feature/x`.

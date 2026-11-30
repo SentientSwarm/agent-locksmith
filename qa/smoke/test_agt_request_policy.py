@@ -474,6 +474,9 @@ C27_DENY = [
     "PUT,POST,PATCH,DELETE /repos/*/*/branches/**",
     "* /repos/*/*/rulesets/**",
     "PUT,POST,PATCH,DELETE /orgs/**",
+    # GitHub serves repository endpoints under /repositories/<id> too: a fence
+    # that names only /repos/... is reachable around through the alias.
+    "* /repositories/**",
 ]
 
 
@@ -557,6 +560,8 @@ def test_deny_fenced_github_routes(target_factory):
             ("PUT", f"{repo}/branches/feature/x/protection"),
             ("POST", f"{repo}/rulesets"),
             ("PATCH", "/orgs/example-org"),
+            ("POST", "/repositories/123/hooks"),
+            ("PATCH", "/repositories/123"),
             ("DELETE", f"{repo}/git/refs/heads/x"),
         ]
         encoded = [("DELETE", f"{repo}/hook%73/1"), ("POST", f"{repo}/%68ooks")]
@@ -645,7 +650,7 @@ def run_doc_commands(t, up):
         "deny": []}, r.text
     fence = uds(t, "GET", path("tools", api)).json["request_policy"]
     assert fence["allow"] == [{"methods": ["*"], "path": "/**"}]
-    assert len(fence["deny"]) == 3, fence
+    assert len(fence["deny"]) == 4, fence
 
     a = enrol(t, "qa-doc-reader", [checks, api], {checks: ["--no-auth"], api: ["--no-auth"]})
     cases = [

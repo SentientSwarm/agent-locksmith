@@ -86,9 +86,12 @@ impl RequestCtx {
         let started = Instant::now();
         let request_path = req.uri().path().to_string();
         let query = req.uri().query().map(str::to_string);
-        let method_override = METHOD_OVERRIDE_HEADERS
-            .iter()
-            .any(|h| req.headers().contains_key(*h));
+        // CGI-style servers fold `_` into `-` (and case) when they build
+        // the header variable, so compare names in that folded form (C6).
+        let method_override = req.headers().keys().any(|name| {
+            let folded = name.as_str().to_ascii_lowercase().replace('_', "-");
+            METHOD_OVERRIDE_HEADERS.contains(&folded.as_str())
+        });
         let method = req.method().as_str().to_string();
         let auth_method = match req.extensions().get::<crate::auth::AuthenticatedAs>() {
             Some(crate::auth::AuthenticatedAs::Mtls) => "mtls",

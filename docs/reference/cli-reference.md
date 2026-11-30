@@ -531,7 +531,8 @@ locksmith tool request-policy github-checks-example-org \
 locksmith tool request-policy github-api-example-org --allow '* /**' \
   --deny 'DELETE /**' \
   --deny '* /repos/*/*/hooks/**' \
-  --deny 'PUT,POST,PATCH,DELETE /repos/*/*/branches/**'
+  --deny 'PUT,POST,PATCH,DELETE /repos/*/*/branches/**' \
+  --deny '* /repositories/**'
 
 locksmith tool request-policy github-checks-example-org --show
 locksmith tool request-policy github-checks-example-org --clear
@@ -578,7 +579,9 @@ Locksmith would send must have the upstream's origin and exactly the
 upstream's base path followed by that raw path; otherwise the request is
 refused as `path_not_canonical`. A request carrying
 `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` is
-refused too, since some upstreams honour them. A refused request gets 403
+refused too, since some upstreams honour them. Header names are compared
+case-insensitively with `_` read as `-`, because some servers fold the two
+(`X_HTTP_Method_Override` is refused as well). A refused request gets 403
 `request_not_allowed` before any rate limit, credential or upstream work,
 a `request_policy_denied` security audit row with `details.reason`
 (`not_allowed`, `denied_by_rule`, `path_not_canonical` or
@@ -593,7 +596,22 @@ not `.../branches/*/protection`. Allow lists fail safe the other way: an
 unexpected depth is refused. The policy sees only the method and path, not
 the body. A GraphQL endpoint takes every query and mutation as `POST` to
 one path, so a deny fence cannot tell a read from a write there; deny the
-endpoint (`--deny 'POST /graphql'`) if the fence must hold.
+endpoint (`--deny 'POST /graphql'`) if the fence must hold. For the same
+reason a form field that overrides the method (`_method=DELETE` in a
+form-encoded `POST`, honoured by some web frameworks) is invisible to the
+policy.
+
+**Aliases and case.** Rules match the literal path the agent sends. An
+upstream that serves the same resource under a second path, or matches
+paths case-insensitively, can be reached around a deny rule that names only
+one form. Deny every alias the upstream has. GitHub, for example, serves
+repository endpoints under `/repositories/<id>/...` as well as
+`/repos/<owner>/<repo>/...`, so a fence on `/repos/...` also needs
+`--deny '* /repositories/**'` (the example above). GitHub's pagination
+`Link` headers use the `/repositories/<id>` form, so an allow list on
+`/repos/...` refuses the next-page link; page with `?page=` on the
+`/repos/...` path instead. Allow lists fail closed against aliases; deny
+fences do not.
 
 **Composition.** The route policy runs first, then any
 [binding method policy](#upstream-method-policy) on the agent's binding;

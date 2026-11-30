@@ -204,6 +204,20 @@ fn refusals() -> Vec<Refused> {
             Some(("X-Method-Override", "DELETE")),
             "method_override_header",
         ),
+        // CGI-style servers fold `_` and `-` into the same variable, so the
+        // underscore spelling overrides the method just the same.
+        (
+            "GET",
+            format!("{r}/items/1"),
+            Some(("X_HTTP_Method_Override", "DELETE")),
+            "method_override_header",
+        ),
+        (
+            "GET",
+            format!("{r}/items/1"),
+            Some(("x_http-method", "DELETE")),
+            "method_override_header",
+        ),
     ]
 }
 
