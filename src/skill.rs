@@ -31,6 +31,10 @@ const SERVICE_SKILLS: &[(&str, &str)] = &[
         include_str!("../skills/locksmith-github/SKILL.md"),
     ),
     (
+        "locksmith-linear",
+        include_str!("../skills/locksmith-linear/SKILL.md"),
+    ),
+    (
         "locksmith-slack",
         include_str!("../skills/locksmith-slack/SKILL.md"),
     ),
