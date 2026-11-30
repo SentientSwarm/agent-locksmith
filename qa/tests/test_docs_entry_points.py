@@ -69,21 +69,28 @@ def test_getting_started_lives_in_development_only():
     assert not (ROOT / "docs" / "getting-started.md").exists()
     assert (ROOT / "docs" / "development" / "getting-started.md").exists()
     hits = subprocess.run(
-        [
-            "git",
-            "grep",
-            "-nE",
-            r"(^|[^/a-z])docs/getting-started\.md|\(\.\./getting-started\.md",
-            "--",
-            ".",
-            ":!docs/archive",
-        ],
+        ["git", "grep", "-nE", r"[^ ]getting-started\.md", "--", ".", ":!docs/archive"],
         check=False,
         cwd=ROOT,
         capture_output=True,
         text=True,
     ).stdout
-    assert hits == "", f"links to the old getting-started path:\n{hits}"
+    # Every reference must resolve to docs/development/getting-started.md:
+    # a `development/` path, or a bare name from inside docs/development/.
+    stale = []
+    for line in hits.splitlines():
+        path = line.split(":", 1)[0]
+        if path == "qa/tests/test_docs_entry_points.py":
+            continue
+        for target in re.findall(r"[(\"]([^()\"\s]*getting-started\.md)", line):
+            ok = target.endswith("development/getting-started.md") or (
+                target == "getting-started.md" and path.startswith("docs/development/")
+            )
+            if not ok:
+                stale.append(line)
+    assert stale == [], "references to the old getting-started path:\n" + "\n".join(
+        stale
+    )
 
 
 def test_runbooks_do_not_mention_develop():
@@ -95,3 +102,8 @@ def test_runbooks_do_not_mention_develop():
         text=True,
     ).stdout
     assert hits == "", hits
+
+
+def test_operator_index_drops_the_2x_runbook_notes():
+    text = (ROOT / "docs" / "operator" / "README.md").read_text()
+    assert not re.search(r"develop\b|earlier milestones", text)
