@@ -1,8 +1,8 @@
 # Quickstart: your first agent call
 
 In three steps you will start Locksmith, give it a GitHub token and let an
-agent read check runs through it. The agent never sees the token. This takes
-about ten minutes.
+agent read check runs through it. The agent never sees the token. With the release
+downloads it takes about ten minutes.
 
 ## How it works
 
@@ -20,7 +20,8 @@ An operator manages Locksmith through a local admin socket with the
 
 ## Prerequisites
 
-- Linux, or macOS on Apple silicon.
+- Linux or macOS. Releases cover Linux and Macs with Apple silicon. On other
+  platforms, build from source with Rust 1.94.0.
 - `curl`, `jq` and `openssl`.
 - A classic GitHub personal access token with the `repo` scope.
 - A GitHub repository that the token can read.
@@ -31,13 +32,14 @@ name, repository and commit.
 
 ## Step 1/3: Install and start Locksmith
 
-Download both programs from the latest release, as
-[journey 1](01-install.md#install-the-binaries) shows. Or build them from
-source with Rust 1.94.0:
+Download both programs from the latest release into `~/bin`, as
+[journey 1](01-install.md#install-the-binaries) shows. Or build them in a
+source checkout and copy them there:
 
 ```sh
 cargo +1.94.0 build --locked --release --bins
-export PATH="$PWD/target/release:$PATH"
+mkdir -p ~/bin && cp target/release/locksmith target/release/locksmithd ~/bin/
+export PATH="$HOME/bin:$PATH"
 ```
 
 Check that your shell finds both:
@@ -107,12 +109,13 @@ LOCKSMITH_CREDENTIAL_SEALING_KEY="$(cat "$LOCKSMITH_HOME/credential-sealing.key"
   locksmithd --config "$LOCKSMITH_HOME/config.yaml"
 ```
 
-Open another terminal. Put the binaries on your `PATH` there, as in the
-install step above, and run the home block. Then load the operator token
-from its file and check that the daemon is ready:
+Open another terminal and run the home block there. Then put `~/bin` on
+your `PATH`, load the operator token from its file and check that the
+daemon is ready:
 
 <!-- uat:step ready -->
 ```sh
+export PATH="$HOME/bin:$PATH"
 eval "$(grep 'export LOCKSMITH_OP_TOKEN=' "$LOCKSMITH_HOME/operator-token.txt")"
 curl -fsS "http://127.0.0.1:$LOCKSMITH_PORT/readyz"; echo
 ```
@@ -127,8 +130,9 @@ umask 077
 "${EDITOR:-vi}" "$LOCKSMITH_HOME/github-token"
 ```
 
-Name your organization, repository and commit. Route names take only
-lower-case letters, digits and `-`:
+Name your organization, repository and commit. Spell `GITHUB_ORG` exactly
+as GitHub does, because request policies match paths case-sensitively. Route
+names take only lower-case letters, digits and `-`:
 
 <!-- uat:step names -->
 ```sh
@@ -168,19 +172,19 @@ locksmith tool request-policy "$ROUTE" \
 
 Register an agent with a grant for the route, then select the route's key
 for it. Run this block once: agent names are unique, so a second run fails
-and empties `ci-triage-bot.json`.
+and empties `quickstart-bot.json`.
 
 <!-- uat:step agent -->
 ```sh
-locksmith --format json agent register --name ci-triage-bot --allowlist "$ROUTE" \
-  > "$LOCKSMITH_HOME/ci-triage-bot.json"
-export AGENT_ID="$(jq -r .public_id "$LOCKSMITH_HOME/ci-triage-bot.json")"
-export AGENT_TOKEN="$(jq -r .token "$LOCKSMITH_HOME/ci-triage-bot.json")"
+locksmith --format json agent register --name quickstart-bot --allowlist "$ROUTE" \
+  > "$LOCKSMITH_HOME/quickstart-bot.json"
+export AGENT_ID="$(jq -r .public_id "$LOCKSMITH_HOME/quickstart-bot.json")"
+export AGENT_TOKEN="$(jq -r .token "$LOCKSMITH_HOME/quickstart-bot.json")"
 locksmith agent set-credential "$AGENT_ID" "$ROUTE" --broker
 ```
 
 Hand the agent its token and the Locksmith URL, then delete
-`ci-triage-bot.json`.
+`quickstart-bot.json`.
 
 ## Step 3/3: Call GitHub as the agent
 
@@ -235,8 +239,11 @@ GitHub's own errors carry a `message` field and no `error.code`:
   [GitHub gotchas](../services/github.md#gotchas) for SSO and more.
 
 When everything works, delete `operator-token.txt` and `github-token`.
-Keep the operator token in your password manager. Locksmith keeps the
-GitHub token sealed in its database.
+Keep the operator token in your password manager. In a new terminal, export
+`LOCKSMITH_OP_TOKEN` from there instead of from the file. Locksmith keeps
+the GitHub token sealed in its database. The sealing key file still sits
+next to the database: [journey 3](03-credential-custody.md) shows how to
+keep it in a secret manager.
 
 ## Next steps
 
