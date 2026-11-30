@@ -16,7 +16,7 @@ Answers carry the whole object, not only the selected fields.
 
 Errors follow Linear's shapes:
 
-- an Authorization header other than the synthetic key sent bare (no
+- an Authorization header other than a known synthetic key sent bare (no
   `Bearer ` prefix) answers 401 with an `errors` array;
 - a body that isn't a JSON object with a `query` string, unbalanced braces
   or parentheses, or a query naming none of the three fields answers 400
@@ -25,7 +25,8 @@ Errors follow Linear's shapes:
   `errors` array, as Linear does.
 
 `url_key` names the workspace, so two stubs can stand in for two
-workspaces. Records stay in memory and never reach evidence: they hold the
+workspaces. `viewers` maps more synthetic keys to the viewer each acts as,
+so one stub can stand in for several people's keys in one workspace. Records stay in memory and never reach evidence: they hold the
 Authorization header Locksmith injects.
 """
 
@@ -73,9 +74,15 @@ def _roots(query: str) -> list[str]:
 class LinearApi(Upstream):
     """Recording Linear GraphQL stub (see the module docstring)."""
 
-    def __init__(self, key: str = KEY, url_key: str = URL_KEY) -> None:
+    def __init__(
+        self,
+        key: str = KEY,
+        url_key: str = URL_KEY,
+        viewers: dict[str, str] | None = None,
+    ) -> None:
         self.key = key
         self.url_key = url_key
+        self.viewers = {key: VIEWER, **(viewers or {})}
         self.comments: list[dict] = [
             {"id": str(uuid.UUID(int=1)), "body": "Seen twice this week"},
         ]
@@ -113,7 +120,8 @@ class LinearApi(Upstream):
         """(status, JSON answer) for one request."""
         if path.split("?", 1)[0] != "/graphql" or verb != "POST":
             return 404, {"errors": [_error("Not found", "NOT_FOUND")]}
-        if (headers.get("authorization") or [""])[0] != self.key:
+        caller = (headers.get("authorization") or [""])[0]
+        if caller not in self.viewers:
             return 401, {
                 "errors": [
                     _error(
@@ -157,7 +165,7 @@ class LinearApi(Upstream):
         data: dict = {}
         errors: list[dict] = []
         for field in roots:
-            value, error = getattr(self, f"_{field}")(query, variables)
+            value, error = getattr(self, f"_{field}")(query, variables, caller)
             data[field] = value
             if error:
                 errors.append({**error, "path": [field]})
@@ -165,17 +173,19 @@ class LinearApi(Upstream):
             return 200, {"data": None, "errors": errors}
         return 200, {"data": data}
 
-    def _viewer(self, query: str, variables: dict) -> tuple[dict, None]:
+    def _viewer(self, query: str, variables: dict, caller: str) -> tuple[dict, None]:
         return {
             "id": str(uuid.UUID(int=42)),
-            "name": VIEWER,
+            "name": self.viewers[caller],
             "organization": {"name": "Example Workspace", "urlKey": self.url_key},
         }, None
 
     def _find(self, ident) -> dict | None:
         return self.issue() if ident in (ISSUE, ISSUE_ID) else None
 
-    def _issue(self, query: str, variables: dict) -> tuple[dict | None, dict | None]:
+    def _issue(
+        self, query: str, variables: dict, caller: str
+    ) -> tuple[dict | None, dict | None]:
         literal = re.search(r'issue\s*\(\s*id\s*:\s*"([^"]*)"', query)
         ident = literal.group(1) if literal else variables.get("id")
         found = self._find(ident)
@@ -188,7 +198,7 @@ class LinearApi(Upstream):
         return found, None
 
     def _commentCreate(
-        self, query: str, variables: dict
+        self, query: str, variables: dict, caller: str
     ) -> tuple[dict | None, dict | None]:
         args = variables.get("input")
         if not isinstance(args, dict) or not args.get("body"):

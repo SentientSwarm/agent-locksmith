@@ -10,7 +10,7 @@ Hosted MCP routes get no service skill.
 |---|---|---|---|---|---|---|
 | GitHub | fine-grained token per organization; classic `repo` token behind a deny list; checks-only classic token; git Basic credential | `tool`, `http` (`github-api-<org>`, `github-git-<org>`) | yes: the recommended deny list, or the checks-only allow list | no | [`locksmith-github`](../../skills/locksmith-github/SKILL.md) | [GitHub](github.md) |
 | Slack | sealed user or bot token on a broker route; sealed token per agent; OAuth to Slack's hosted MCP | `tool`, `http` (Web API and files); hosted MCP as `mcp_streamable_http` | yes | yes: Slack Web API methods | [`locksmith-slack`](../../skills/locksmith-slack/SKILL.md) | [Slack](slack.md) |
-| Linear | API key per workspace, as a route key or per agent; OAuth to Linear's hosted MCP | `tool`, `http` (`POST /graphql`); hosted MCP as `mcp_streamable_http` | yes, but every query and mutation is `POST /graphql` | no | [`locksmith-linear`](../../skills/locksmith-linear/SKILL.md) | [Hosted Linear](../operator/hosted-linear.md) |
+| Linear | API key per workspace, as a route key or per agent; OAuth to Linear's hosted MCP | `tool`, `http` (`POST /graphql`); hosted MCP as `mcp_streamable_http` | yes, but every query and mutation is `POST /graphql` | no | [`locksmith-linear`](../../skills/locksmith-linear/SKILL.md) | [Linear](linear.md) |
 
 Locksmith picks a route's service from `--metadata service=<name>`. Without
 it, Locksmith infers these three services from four upstream hosts:
