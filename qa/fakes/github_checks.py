@@ -67,6 +67,10 @@ RECOMMENDED_DENY = [
     "* /repos/*/*/collaborators/**",
     "* /repos/*/*/actions/secrets/**",
     "* /repos/*/*/actions/variables/**",
+    "* /repos/*/*/actions/permissions/**",
+    "* /repos/*/*/actions/runners/**",
+    "* /repos/*/*/dependabot/secrets/**",
+    "* /repos/*/*/codespaces/secrets/**",
     "* /repos/*/*/environments/**",
     "PUT,POST,PATCH,DELETE /repos/*/*/branches/**",
     "* /repos/*/*/rulesets/**",
@@ -215,7 +219,7 @@ def respond(method: str, raw_path: str, base: str) -> tuple[int, object, dict]:
         return 200, {"data": {"viewer": {"login": VIEWER}}}, {}
     if method == "POST" and url.path == f"/repos/{OWNER}/{REPO}/pulls":
         html_url = f"https://github.com/{OWNER}/{REPO}/pull/{PULL}"
-        return 201, {"number": PULL, "state": "open", "draft": True, "html_url": html_url}, {}
+        return 201, {"number": PULL, "state": "open", "html_url": html_url}, {}
     if method == "POST" and url.path == f"/{OWNER}/{REPO}.git/git-receive-pack":
         return 200, b"", {"Content-Type": "application/x-git-receive-pack-result"}
     status, doc = answer(method, raw_path)

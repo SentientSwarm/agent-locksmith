@@ -44,6 +44,26 @@ PROBES = [
     ("* /repos/*/*/collaborators/**", "PUT", f"{REPO_PATH}/collaborators/someone"),
     ("* /repos/*/*/actions/secrets/**", "GET", f"{REPO_PATH}/actions/secrets"),
     ("* /repos/*/*/actions/variables/**", "POST", f"{REPO_PATH}/actions/variables"),
+    (
+        "* /repos/*/*/actions/permissions/**",
+        "PUT",
+        f"{REPO_PATH}/actions/permissions/workflow",
+    ),
+    (
+        "* /repos/*/*/actions/runners/**",
+        "POST",
+        f"{REPO_PATH}/actions/runners/registration-token",
+    ),
+    (
+        "* /repos/*/*/dependabot/secrets/**",
+        "PUT",
+        f"{REPO_PATH}/dependabot/secrets/NPM_TOKEN",
+    ),
+    (
+        "* /repos/*/*/codespaces/secrets/**",
+        "PUT",
+        f"{REPO_PATH}/codespaces/secrets/API_KEY",
+    ),
     ("* /repos/*/*/environments/**", "PUT", f"{REPO_PATH}/environments/production"),
     (
         "PUT,POST,PATCH,DELETE /repos/*/*/branches/**",

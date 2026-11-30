@@ -1,8 +1,8 @@
 # GitHub
 
 Locksmith holds a GitHub token and presents it for your agents. Agents call
-GitHub's REST API, GraphQL and git over HTTPS with their own Locksmith bearer.
-They never see the token. A request policy on each route decides which calls
+GitHub's REST API and git over HTTPS with their own Locksmith bearer. They
+never see the token. A request policy on each route decides which calls
 reach GitHub.
 
 This page is for the operator. The agent side is the
@@ -23,17 +23,24 @@ and permissions. Create one per organization and put it on a route named
 `github-api-<org>`. GitHub enforces the scope, so the route needs no deny
 list.
 
-It widens the least. Its gap: fine-grained tokens have no Checks permission,
-so check-run reads return `403`. Use this mode when agents don't read CI
-results.
+It widens the least, as long as the token holds only the permissions agents
+need. Its gap: fine-grained tokens have no Checks permission, so check-run
+reads of private repositories return `403`. Use this mode when agents don't
+read CI results.
 
 ### Classic `repo` token fenced by a deny list
 
 A classic token with the `repo` scope reads check runs. It also reaches every
 repository and organization its user can, with admin rights where the user
 has them. This page's setup puts it behind `* /**` and the recommended deny
-list. The list refuses settings, hooks, keys, secrets, deletions and
-transfers.
+list. The list refuses every `DELETE`, repository edits and transfers, hooks,
+deploy keys and collaborators. It also refuses Actions, Dependabot and
+Codespaces secrets, Actions variables, permissions and runners, environments,
+branch protection and rulesets. Organization calls and user writes are
+refused too.
+
+The list doesn't cover every GitHub setting, such as Pages or topics. Add a
+deny rule for each one you want to keep from agents.
 
 This is the main route. It widens the most, and the deny list is what fences
 it. Grant it only to agents you trust to write code.
@@ -42,8 +49,8 @@ it. Grant it only to agents you trust to write code.
 request can carry any mutation, so a request policy can't fence it by path.
 Agents use the REST API instead, as their skill tells them. The cost: tools
 built on GraphQL, such as `gh pr create`, fail on this route. If an agent
-needs them, give it a fine-grained route instead, where GitHub bounds GraphQL
-by the token's permissions.
+needs them, give it a fine-grained route instead. There GitHub bounds GraphQL
+by the token's permissions, but the agent can't read check runs.
 
 ### Checks-only route
 
@@ -56,9 +63,10 @@ step. It widens nothing beyond check runs and suites in one organization.
 
 Git uses `https://github.com`, not the API host, so it needs its own route,
 `github-git-<org>`. Locksmith sends the token as
-`Authorization: Basic x-access-token:<token>`, base64-encoded. Clones and
-pushes of large repositories need room. The setup raises the body limit to
-128 MiB and the request timeout to 1800 seconds.
+`Authorization: Basic x-access-token:<token>`, base64-encoded. Large
+repositories need room. The setup raises the request body limit to 128 MiB,
+so Locksmith refuses a larger push. It raises the request timeout to 1800
+seconds for long clones and pushes.
 
 The git route widens to whatever the token can push. A request policy sees
 only `GET` and `POST` on the repository, so it can't refuse a force-push or a
@@ -67,8 +75,9 @@ branch deletion. Use GitHub branch protection for those.
 ### Several organizations
 
 Create one route pair per organization: `github-api-<org>` and
-`github-git-<org>`. Repeat the setup below with a new `GITHUB_ORG`. Agents
-find each pair in `/tools`.
+`github-git-<org>`. Repeat Steps 1 to 7 below with a new `GITHUB_ORG`. Then
+give your agents the new routes, as Step 8 describes for an existing agent.
+Agents find each pair in `/tools`.
 
 A classic token reaches every organization its user belongs to, whatever the
 route is called. To hold a route to one organization, use a fine-grained
@@ -81,9 +90,9 @@ pattern. Locksmith ships no configuration for it.
 ### Public repositories
 
 An agent that reads only public repositories needs no token. Without one,
-GitHub allows 60 requests an hour for the Locksmith host's address. A
-fine-grained token with public read access raises that to 5,000 requests an
-hour.
+GitHub allows 60 requests an hour from the address Locksmith's traffic leaves
+from. A fine-grained token with public read access raises that to the
+token user's 5,000 requests an hour.
 
 ### GitHub Enterprise Server
 
@@ -129,7 +138,7 @@ locksmith tool put "$API_ROUTE" \
   --upstream "${GITHUB_API_URL:-https://api.github.com}" \
   --auth none --broker --no-identity-header --egress direct \
   --metadata service=github \
-  --description "GitHub REST API for $GITHUB_ORG. Settings, hooks, keys, deletions and GraphQL are refused." \
+  --description "GitHub REST API for $GITHUB_ORG. Deletions, repository admin, secrets and GraphQL are refused." \
   > /dev/null
 ```
 
@@ -159,6 +168,10 @@ locksmith tool request-policy "$API_ROUTE" --allow '* /**' \
   --deny '* /repos/*/*/collaborators/**' \
   --deny '* /repos/*/*/actions/secrets/**' \
   --deny '* /repos/*/*/actions/variables/**' \
+  --deny '* /repos/*/*/actions/permissions/**' \
+  --deny '* /repos/*/*/actions/runners/**' \
+  --deny '* /repos/*/*/dependabot/secrets/**' \
+  --deny '* /repos/*/*/codespaces/secrets/**' \
   --deny '* /repos/*/*/environments/**' \
   --deny 'PUT,POST,PATCH,DELETE /repos/*/*/branches/**' \
   --deny '* /repos/*/*/rulesets/**' \
@@ -169,8 +182,10 @@ locksmith tool request-policy "$API_ROUTE" --allow '* /**' \
   > /dev/null
 ```
 
-A request passes when it matches no deny rule. `/repositories/<id>` is
-GitHub's alias for `/repos/<owner>/<repo>`, so the list fences it too. The
+A request passes when it matches no deny rule and its path is canonical.
+Locksmith refuses any `%`-escape, empty or `..` segment, trailing slash and
+method-override header. `/repositories/<id>` is GitHub's alias for
+`/repos/<owner>/<repo>`, so the list fences it too. The
 [rule reference](../reference/cli-reference.md#route-request-policy) explains
 the syntax.
 
@@ -195,7 +210,8 @@ locksmith tool put "$GIT_ROUTE" \
 } | locksmith tool set-key "$GIT_ROUTE" --header Authorization
 ```
 
-The token passes through a pipe, never through a command's arguments.
+The token passes through a pipe and shell builtins. No program receives it
+as an argument.
 
 ### Step 7/8: Hold the git route to the organization
 
@@ -208,6 +224,7 @@ locksmith tool request-policy "$GIT_ROUTE" --allow "GET,POST /$GITHUB_ORG/**" > 
 
 <!-- uat:step agent -->
 ```sh
+umask 077
 locksmith --format json agent register --name repo-bot \
   --allowlist "$API_ROUTE,$GIT_ROUTE" > "$LOCKSMITH_HOME/repo-bot.json"
 export REPO_BOT_ID="$(jq -r .public_id "$LOCKSMITH_HOME/repo-bot.json")"
@@ -217,8 +234,10 @@ locksmith agent set-credential "$REPO_BOT_ID" "$GIT_ROUTE" --broker > /dev/null
 ```
 
 Hand the agent its token, then delete `repo-bot.json`. For an agent you
-already have, run only the two `set-credential` lines, after
-[granting it the routes](../guide/04-enrol-agents.md).
+already have, add both routes with
+[`agent modify --allowlist`](../reference/cli-reference.md#agent--agent-management-operator).
+That flag replaces the whole list, so name every route the agent keeps. Then
+run the two `set-credential` lines.
 
 ## Verify an agent call
 
@@ -233,13 +252,13 @@ curl -fsS -H "Authorization: Bearer $REPO_BOT_TOKEN" \
   | jq -r '.tools[] | select(.service == "github") | [.name, .skill] | @tsv'
 ```
 
-Both routes list `/skill/locksmith-github`. Open a draft pull request from
-the branch:
+Both routes list `/skill/locksmith-github`. Open a pull request from the
+branch:
 
 <!-- uat:step pull -->
 ```sh
 jq -n --arg head "$PR_BRANCH" \
-  '{title: "Locksmith route check", head: $head, base: "main", draft: true}' \
+  '{title: "Locksmith route check", head: $head, base: "main"}' \
   | curl -fsS -X POST -H "Authorization: Bearer $REPO_BOT_TOKEN" \
       -H 'Accept: application/vnd.github+json' --data-binary @- \
       "http://127.0.0.1:$LOCKSMITH_PORT/api/$API_ROUTE/repos/$GITHUB_ORG/$GITHUB_REPO/pulls" \
@@ -257,7 +276,7 @@ printf '0000' | curl -fsS -o /dev/null -w 'HTTP %{http_code}\n' -X POST \
   "http://127.0.0.1:$LOCKSMITH_PORT/api/$GIT_ROUTE/$GITHUB_ORG/$GITHUB_REPO.git/git-receive-pack"
 ```
 
-`HTTP 200` means the route admits a push. Last, see the deny list refuse
+`HTTP 200` means the route admitted the push. Last, see the deny list refuse
 GraphQL before anything reaches GitHub:
 
 <!-- uat:step refused -->
@@ -286,6 +305,9 @@ What each agent operation needs, and what the main route pair does with it:
 | Change repository settings | `PATCH /repos/{owner}/{repo}` | Administration: write | refused by `PATCH /repos/*/*` |
 | Add a webhook or deploy key | `POST /repos/{owner}/{repo}/hooks`, `.../keys` | Webhooks or Administration: write | refused by the `hooks` and `keys` rules |
 | Read or set Actions secrets and variables | `.../actions/secrets/...`, `.../actions/variables/...` | Secrets or Variables | refused by the `actions/secrets` and `actions/variables` rules |
+| Set Dependabot or Codespaces secrets | `.../dependabot/secrets/...`, `.../codespaces/secrets/...` | Dependabot secrets or Codespaces secrets | refused by the `dependabot/secrets` and `codespaces/secrets` rules |
+| Register a self-hosted runner | `POST .../actions/runners/registration-token` | Administration: write | refused by the `actions/runners` rule |
+| Delete a label, reaction or comment | `DELETE .../labels/{name}` and similar | Issues: write | refused by `DELETE /**` |
 | Any GraphQL query or mutation | `POST /graphql` | the token's permissions | refused by `* /graphql` |
 
 Every refused operation returns `403 request_not_allowed` and writes a
@@ -295,18 +317,22 @@ Every refused operation returns `403 request_not_allowed` and writes a
 
 - **A `404` can mean "hidden".** GitHub answers `404` for a private
   repository the token can't see. Check the token's repository access first.
+- **Paths must be canonical.** Locksmith refuses `%`-escapes, so a file or
+  label name with a space can't be reached through a route with a policy.
 - **Fine-grained tokens can't read checks.** Check-run reads return `403`
   with "Resource not accessible by personal access token".
 - **Organizations with SAML single sign-on** need the classic token
   authorized for them. Use "Configure SSO" on the token's GitHub page.
-- **Agents share the token's rate limit.** Every agent on a broker route
-  counts against one limit of 5,000 requests an hour.
-- **Tokens expire.** Seal a new one with the same `set-key` command. Agents
-  need no change.
+- **Agents share the token's rate limit.** GitHub allows the token's user
+  5,000 requests an hour across all their tokens. Every agent on the route
+  counts against it.
+- **Tokens expire.** Seal the new token with Steps 3 and 6. Agents need no
+  change.
 - **Policy paths are case-sensitive.** `example-org` doesn't match
   `Example-Org`. Spell the organization as GitHub does.
 - **Two different `403`s.** Locksmith's carries `error.code`. GitHub's carries
-  `message` and means the token lacks a permission or hit a rate limit.
+  `message`. It means the token lacks a permission or SSO authorization, or
+  hit a rate limit. Rate limits can also return `429`.
 
 ## Checklist
 
