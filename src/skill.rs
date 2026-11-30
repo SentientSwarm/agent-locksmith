@@ -30,6 +30,10 @@ const SERVICE_SKILLS: &[(&str, &str)] = &[
         "locksmith-github",
         include_str!("../skills/locksmith-github/SKILL.md"),
     ),
+    (
+        "locksmith-slack",
+        include_str!("../skills/locksmith-slack/SKILL.md"),
+    ),
 ];
 
 /// The embedded skill served at `GET /skill/{name}`, or `None` for any other
