@@ -456,7 +456,9 @@ def test_changelog_is_checked_only_in_its_newest_release(tmp_path):
         "# Changelog\n\n## 3.0.0\n\nSee [new](gone.md).\n\n## 2.0.0\n\nSee [old](gone-too.md).\n"
     )
     hits = link_hits(tmp_path)
-    assert len(hits) == 1 and hits[0].startswith("CHANGELOG.md:5: gone.md"), hits
+    lines = (tmp_path / "CHANGELOG.md").read_text().splitlines()
+    newest = lines.index("See [new](gone.md).") + 1
+    assert len(hits) == 1 and hits[0].startswith(f"CHANGELOG.md:{newest}: gone.md"), hits
 
 
 def test_glossary_covers_the_required_concepts():
