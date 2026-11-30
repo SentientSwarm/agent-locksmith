@@ -1,7 +1,8 @@
 # Services
 
-Locksmith has built-in support for three services. For each one it ships an
-operator page and a service skill for agents. Locksmith names the skill in
+Locksmith has built-in support for three tool services. For each one it
+ships an operator page and a service skill for agents. Codex, a model
+service, has a service skill too. Locksmith names the skill in
 each HTTP route's `/tools` entry and inlines it into the agent's `/skill`.
 Hosted MCP routes get no service skill.
 

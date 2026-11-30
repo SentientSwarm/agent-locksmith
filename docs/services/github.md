@@ -33,11 +33,12 @@ read CI results.
 A classic token with the `repo` scope reads check runs. It also reaches every
 repository and organization its user can, with admin rights where the user
 has them. This page's setup puts it behind `* /**` and the recommended deny
-list. The list refuses every `DELETE`, repository edits and transfers, hooks,
-deploy keys and collaborators. It also refuses Actions, Dependabot and
-Codespaces secrets, Actions variables, permissions and runners, environments,
-branch protection and rulesets. Organization calls and user writes are
-refused too.
+list. The list refuses every `DELETE`, edits to the repository's own
+settings (`PATCH /repos/{owner}/{repo}`) and transfers. It refuses hooks,
+deploy keys and collaborators, and Actions, Dependabot and Codespaces
+secrets. It refuses Actions variables, permissions and runners, environments
+and rulesets. It refuses every write under `/branches/`, such as protection
+or a rename. Organization calls and user writes are refused too.
 
 The list doesn't cover every GitHub setting, such as Pages or topics. Add a
 deny rule for each one you want to keep from agents.
@@ -92,7 +93,7 @@ pattern. Locksmith ships no configuration for it.
 An agent that reads only public repositories needs no token. Without one,
 GitHub allows 60 requests an hour from the address Locksmith's traffic leaves
 from. A fine-grained token with public read access raises that to the
-token user's 5,000 requests an hour.
+token user's own limit, 5,000 requests an hour on github.com.
 
 ### GitHub Enterprise Server
 
@@ -109,7 +110,7 @@ and a git route for one organization. Then they grant both to an agent.
 Before you start, you need:
 
 - Locksmith running with the sealing key, as in
-  [journey 3](../guide/03-credential-custody.md#create-a-sealing-key).
+  [journey 3](../guide/03-credential-custody.md#start-the-daemon-with-the-key).
 - The operator CLI, `curl` and `jq`.
 - A classic token with the `repo` scope, saved in
   `$LOCKSMITH_HOME/github-token`. Only you may read the file.
@@ -183,8 +184,8 @@ locksmith tool request-policy "$API_ROUTE" --allow '* /**' \
 ```
 
 A request passes when it matches no deny rule and its path is canonical.
-Locksmith refuses any `%`-escape, empty or `..` segment, trailing slash and
-method-override header. `/repositories/<id>` is GitHub's alias for
+Locksmith refuses any `%`-escape, empty, `.` or `..` segment, trailing slash
+and method-override header. `/repositories/<id>` is GitHub's alias for
 `/repos/<owner>/<repo>`, so the list fences it too. The
 [rule reference](../reference/cli-reference.md#route-request-policy) explains
 the syntax.
@@ -302,6 +303,7 @@ What each agent operation needs, and what the main route pair does with it:
 | Push | git `POST /{owner}/{repo}.git/git-receive-pack` | Contents: write | allowed by `GET,POST /<org>/**` on the git route |
 | Merge a pull request | `PUT /repos/{owner}/{repo}/pulls/{number}/merge` | Contents: write | allowed by `* /**`; use branch protection to require review |
 | Delete a branch through the API | `DELETE /repos/{owner}/{repo}/git/refs/heads/{branch}` | Contents: write | refused by `DELETE /**` |
+| Force-update a branch through the API | `PATCH /repos/{owner}/{repo}/git/refs/heads/{branch}` | Contents: write | allowed by `* /**`; use branch protection |
 | Change repository settings | `PATCH /repos/{owner}/{repo}` | Administration: write | refused by `PATCH /repos/*/*` |
 | Add a webhook or deploy key | `POST /repos/{owner}/{repo}/hooks`, `.../keys` | Webhooks or Administration: write | refused by the `hooks` and `keys` rules |
 | Read or set Actions secrets and variables | `.../actions/secrets/...`, `.../actions/variables/...` | Secrets or Variables | refused by the `actions/secrets` and `actions/variables` rules |
@@ -317,14 +319,15 @@ Every refused operation returns `403 request_not_allowed` and writes a
 
 - **A `404` can mean "hidden".** GitHub answers `404` for a private
   repository the token can't see. Check the token's repository access first.
-- **Paths must be canonical.** Locksmith refuses `%`-escapes, so a file or
-  label name with a space can't be reached through a route with a policy.
+- **Paths must be canonical.** A path segment may hold only letters, digits,
+  `-`, `.`, `_` and `~`. So a file or label name with a space, or a
+  cross-fork compare with `:`, can't be reached through a route with a policy.
 - **Fine-grained tokens can't read checks.** Check-run reads return `403`
   with "Resource not accessible by personal access token".
 - **Organizations with SAML single sign-on** need the classic token
   authorized for them. Use "Configure SSO" on the token's GitHub page.
-- **Agents share the token's rate limit.** GitHub allows the token's user
-  5,000 requests an hour across all their tokens. Every agent on the route
+- **Agents share the token's rate limit.** On github.com, GitHub allows the
+  token's user 5,000 requests an hour across all their tokens. Every agent on the route
   counts against it.
 - **Tokens expire.** Seal the new token with Steps 3 and 6. Agents need no
   change.
