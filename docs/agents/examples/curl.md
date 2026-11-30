@@ -148,7 +148,7 @@ curl -sS -X PUT -H "Authorization: Bearer $OP_TOKEN" \
     -H "Content-Type: application/json" \
     --unix-socket /var/run/locksmith/admin.sock \
     -d '{
-        "upstream": "http://mac-server.lan:1234",
+        "upstream": "http://lmstudio.example.com:1234",
         "auth": {"kind":"bearer","env_var":"LM_STUDIO_API_KEY"}
     }' \
     http://_/admin/operator/models/lmstudio | jq

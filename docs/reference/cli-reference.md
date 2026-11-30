@@ -703,7 +703,7 @@ Rules hold no credential values.
 An HTTPS upstream behind a private CA can carry its own trust anchors:
 
 ```bash
-locksmith model put private-llm --upstream https://10.0.0.5/v1 \
+locksmith model put private-llm --upstream https://192.0.2.5/v1 \
   --auth bearer=PRIVATE_LLM_KEY --upstream-ca-file ca.pem
 ```
 
@@ -935,7 +935,7 @@ locksmith agent register --name <name> --allowlist <list>
 ### Tool override
 
 ```bash
-locksmith model put lmstudio --upstream http://mac-server.lan:1234 --auth bearer=LM_STUDIO_API_KEY
+locksmith model put lmstudio --upstream http://lmstudio.example.com:1234 --auth bearer=LM_STUDIO_API_KEY
 ```
 
 ### OAuth bootstrap

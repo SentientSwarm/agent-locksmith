@@ -85,6 +85,27 @@ def test_unallowlisted_tool_is_403(t1, caller):
   citations.
 - Assert zero dispatch for refusals with `t1.upstream_counts()`.
 
+## Docs lint
+
+`qa/tests/test_docs_lint.py` keeps the public docs and skills honest. Run
+`python qa/tests/test_docs_lint.py` for a report without pytest.
+
+- **Links.** Every relative link in `docs/` (not the archive), `skills/`,
+  `README.md` and the newest `CHANGELOG.md` section names an existing file and
+  heading (or `<a id>`). A broken link gets no exception.
+- **Private context.** The same files plus `examples/` and `seed/` hold no
+  bare private IPv4 address, no `.internal`, `.lan`, `.home.arpa` or `.corp`
+  hostname, and no email outside `example.com`, `.org` or `.net`. Set
+  `LOCKSMITH_PRIVATE_TERMS_FILE` to a file of regexes, one per line, to refuse
+  more; keep that file outside the repo. A false positive gets a file plus
+  pattern entry in `PRIVATE_EXCEPTIONS`, with its reason.
+- **Style**, on the pages listed in `STYLED`: a numbered step or a `Step N/M`
+  line is 20 words or fewer, and a prose sentence 25 or fewer. A word in the
+  Avoid column of [the glossary](../docs/reference/glossary.md) is flagged
+  outside backticks. A new page opts in by joining `STYLED`.
+
+Each rule has a single-fault fixture under `qa/tests/fixtures/docs_lint/`.
+
 ## Evidence
 
 The bundle holds `manifest.json` (commit, tree state, mode, both binaries'
