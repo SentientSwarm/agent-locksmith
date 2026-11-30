@@ -646,9 +646,11 @@ async fn skill_handler(
             // legacy ToolConfig entries via config.active_tools_against;
             // post-Phase-E that always returned empty for catalog
             // deployments because tools live in the registrations table.
-            let listing = catalog_listing(&state, Some(id), crate::registrations::Kind::Tool).await;
+            // AGENT-414 (C5): model routes too, from the /models listing.
+            let tools = catalog_listing(&state, Some(id), crate::registrations::Kind::Tool).await;
+            let models = catalog_listing(&state, Some(id), crate::registrations::Kind::Model).await;
             skill_response(
-                crate::skill::render_authenticated(id, &listing),
+                crate::skill::render_authenticated(id, &tools, &models),
                 "private, no-cache, no-store",
             )
         }

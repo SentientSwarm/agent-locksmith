@@ -49,7 +49,19 @@ impl Service {
         format!("/skill/{}", self.skill_name())
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    /// Display name for headings (`## Service guide: GitHub`).
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Github => "GitHub",
+            Self::Linear => "Linear",
+            Self::Slack => "Slack",
+        }
+    }
+
+    /// The service named by its wire value (`as_str`), e.g. a discovery
+    /// entry's `service` key.
+    pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|v| v.as_str() == s)
     }
 

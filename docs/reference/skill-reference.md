@@ -88,9 +88,12 @@ repair guidance still come from the personalized `/skill` and from `/tools` and
 
 ## Choose from discovery
 
-The personalized section separates HTTP and native MCP connections. It uses the
-same caller-filtered catalog projection as `/tools`, including current activation,
-disables and ACL filtering. An empty view is different from a visible native
+The personalized section separates HTTP connections, model connections and
+native MCP connections. It uses the same caller-filtered catalog projections as
+`/tools` and `/models`, including current activation, disables and ACL
+filtering. Model routes (`kind=model`, from `/models`) get their own `Model
+connections` table after the HTTP one; they are called like any other HTTP
+connection. An empty view is different from a visible native
 connection whose `tools/list` is empty. Refetch after deliberate operator changes.
 
 | Discovery type | Public path | Next step |
@@ -100,7 +103,8 @@ connection whose `tools/list` is empty. Refetch after deliberate operator change
 | `mcp` with `compact_path` | `/mcp/<connection>/compact` | Initialize/list, search, full describe, then invoke by handle/digest |
 
 Use the entry's path; do not infer a protocol from its name. An MCP connection
-named `codex` gets native guidance, not the personalized HTTP Codex recipe.
+named `codex` gets native guidance, not the Codex service guide, and an HTTP
+route named `codex` gets the guide only when it resolves to the codex service.
 Generic public HTTP examples can still be present in either view.
 
 `account_selected` and `activation` are configuration facts. Discovery retains
@@ -108,6 +112,37 @@ Generic public HTTP examples can still be present in either view.
 `configuration_only`. Guidance GETs do not materialize credentials, contact an
 upstream, create grants or activate registrations. Normal authentication/audit
 bookkeeping still occurs. `/readyz` does not attest every selected source.
+
+## Service guides
+
+An HTTP or model route that fronts a built-in service (its `/tools` or
+`/models` entry carries `service` and `skill`) gets one line under the
+connection tables, in a `#### Service guides` list:
+
+```
+- `codex`: Service guide: `/skill/locksmith-codex`
+```
+
+Then, after the connection policy, the personalized `/skill` inlines each such
+service's skill once, under `## Service guide: <Service>` (Codex, GitHub,
+Linear, Slack, in that order). The inlined text is the service's `SKILL.md`
+without its frontmatter and `#` title, with every other heading one level
+deeper. The rules:
+
+- A service is inlined when the agent has at least one listed HTTP or model
+  route for it. Two GitHub routes still give one GitHub guide, and both routes
+  get a guide line.
+- A service with no eligible route adds nothing. Native MCP connections never
+  resolve to a service.
+- The service comes from the route, not its name: an explicit
+  `metadata.service`, the upstream host, or the codex profile (see
+  [Route service](cli-reference.md#route-service)). The seeded `codex` model
+  gets the Codex guide; a route named `codex` on another upstream does not.
+- The same text is served at `GET /skill/locksmith-<service>` for an agent
+  that wants to install it (see [Fetch and install a skill](#fetch-and-install-a-skill)).
+
+With a route for every service, the personalized `/skill` stays under 1,500
+lines; a unit test (`src/skill/tests.rs`) measures it.
 
 ## HTTP operations and repair
 
@@ -119,7 +154,8 @@ does not imply a chat endpoint. See [HTTP discovery](../agents/http-services.md)
 
 When an HTTP connection's route has a request policy, the personalized section
 adds a ``#### Request policy for `<connection>` `` subsection (the name in
-backticks) after the HTTP connections table. It lists `Allowed requests:` and, when the policy has deny
+backticks) after the HTTP connections table, or after the Model connections
+table for a model route. It lists `Allowed requests:` and, when the policy has deny
 rules, `Refused requests:`, one rule per line as `` `METHODS PATH` `` (methods
 comma-joined, for example `` `GET,HEAD /repos/acme/*/commits/*/check-runs` ``),
 followed by a sentence saying a request outside the policy returns 403
@@ -184,11 +220,12 @@ Use safe phases/operation IDs in [native diagnostics](../operator/native-context
 
 Markdown headings are not a machine API. Use `/tools` and `/models` JSON plus
 native schemas; do not extract operation names by parsing this page or `/skill`.
-The handler calls the shared catalog once and passes the safe public projection
-to the renderer. Embedded generic sections are in `skills/locksmith/SKILL.md` and
+The handler reads the shared catalog's tool and model listings (the `/tools`
+and `/models` projections) and passes them to the renderer. Embedded generic sections are in `skills/locksmith/SKILL.md` and
 `skills/locksmith/references/*.md`; personalized display is in
 `src/skill/personal.rs`. `src/skill.rs` holds the table of skills
-`/skill/{name}` serves, and a unit test fails when it and `skills/` differ.
+`/skill/{name}` serves and inlines, and a unit test fails when it and
+`skills/` differ.
 
 This correction changes guidance only: no new transport, auth mode, credential
 source, definition activation or provider acceptance. It ships in 3.0.0.

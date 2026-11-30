@@ -85,8 +85,10 @@ Unauthenticated.
 ### `GET /skill` — agent skill rendering
 
 Auth-optional. With a valid agent bearer, returns a personalised
-markdown blob describing the agent's catalog (its allowed tools,
-ACL, audit-debug recipes). Without a bearer, returns a generic
+markdown blob describing the agent's catalog (its allowed tools and
+model routes, ACL, audit-debug recipes, and the guide of each service
+it can use; see [Service guides](skill-reference.md#service-guides)).
+Without a bearer, returns a generic
 form (no operational leak — same content for every requester).
 
 ```

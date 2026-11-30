@@ -1,11 +1,21 @@
 use crate::auth_v2::AgentIdentity;
+use crate::registrations::Service;
 use serde_json::Value;
 
-pub(super) fn render(identity: &AgentIdentity, listing: &[Value]) -> String {
+/// `tools` and `models` are the agent's `/tools` and `/models` listings.
+/// `guide` returns a service's embedded skill (`skills/locksmith-<svc>/SKILL.md`)
+/// when one ships; each service with a listed HTTP or model route gets it
+/// inlined once, after the connection policy (AGENT-414 C3).
+pub(super) fn render(
+    identity: &AgentIdentity,
+    tools: &[Value],
+    models: &[Value],
+    guide: impl Fn(Service) -> Option<&'static str>,
+) -> String {
     let mut http = Vec::new();
     let mut native = Vec::new();
     let mut compact = Vec::new();
-    for value in listing {
+    for value in tools {
         let Some(entry) = entry(value) else { continue };
         match value["type"].as_str() {
             Some("api") if entry.2.starts_with("/api/") => http.push(entry),
@@ -21,16 +31,28 @@ pub(super) fn render(identity: &AgentIdentity, listing: &[Value]) -> String {
             _ => {} // Unknown projection shapes are not an invitation to guess a route.
         }
     }
+    // Model routes are HTTP routes listed by /models (C5).
+    let model: Vec<_> = models.iter().filter_map(http_entry).collect();
+    // (route name, service) for every listed HTTP or model route with one.
+    let services: Vec<(&str, Service)> = tools
+        .iter()
+        .chain(models)
+        .filter_map(|v| Some((http_entry(v)?.0, Service::parse(v["service"].as_str()?)?)))
+        .collect();
     let id = code(&identity.public_id);
     let name = display(&identity.name);
     let mut out = format!(
         "\n---\n\n## Personalized for `{name}`\n\nYou're authenticated as **{name}** (`public_id={id}`).\n\n### Tools eligible under your ACL\n\nThese are connections, not native callable-tool inventory.\n"
     );
-    if http.is_empty() && native.is_empty() {
+    if http.is_empty() && native.is_empty() && model.is_empty() {
         out.push_str("\n_No tools currently available to you._ No eligible active connection is visible. Ask your operator to inspect current grants, catalog activation and intended policy.\n");
     }
     table(&mut out, "HTTP connections", &http);
-    for value in listing {
+    for value in tools {
+        request_policy(&mut out, value);
+    }
+    table(&mut out, "Model connections", &model);
+    for value in models {
         request_policy(&mut out, value);
     }
     table(&mut out, "Native MCP connections", &native);
@@ -38,8 +60,18 @@ pub(super) fn render(identity: &AgentIdentity, listing: &[Value]) -> String {
     if !compact.is_empty() {
         out.push_str("\nFor an explicitly listed compact path: initialize, notifications/initialized, tools/list, search, full describe, then invoke with that handle and contract_digest. Decode search/describe JSON from the single text block. Never reuse a standard session on compact or automatically retry an ambiguous call through another route.\n");
     }
+    if !services.is_empty() {
+        out.push_str("\n#### Service guides\n\nRead a connection's service guide before calling it. Each one is also inlined at the end of this document.\n\n");
+        for (name, service) in &services {
+            out.push_str(&format!(
+                "- `{}`: Service guide: `{}`\n",
+                code(name),
+                service.skill_path()
+            ));
+        }
+    }
     out.push_str("\nThis list shows ACL eligibility, not account binding existence or source health.\nA listed connection can still refuse calls. Native tools/list may be empty even when the connection is visible.\n");
-    if !http.is_empty() {
+    if !http.is_empty() || !model.is_empty() {
         out.push_str(
             r#"
 ### Call an HTTP connection
@@ -58,9 +90,6 @@ Use the operator's verified HTTPS listener for remote access. Locksmith strips
 your Authorization and injects only the deliberately selected upstream credential.
 "#,
         );
-        if http.iter().any(|e| e.0 == "codex") {
-            out.push_str(include_str!("../../skills/locksmith/references/codex.md"));
-        }
         out.push_str(
             &include_str!("../../skills/locksmith/references/personal-http.md")
                 .replace("{{public_id}}", &id),
@@ -92,6 +121,70 @@ Read local state first; these GET-backed commands do not contact an upstream:
         policy(identity.tool_allowlist.as_deref(), "(no connection grants)"),
         policy(identity.tool_denylist.as_deref(), "(none)"),
     ));
+    // C3: each service skill once, in a fixed order, only for services the
+    // agent has a listed route for; a service without a shipped skill adds
+    // nothing here (its guide line above still names the path).
+    for service in Service::ALL {
+        if !services.iter().any(|(_, s)| *s == service) {
+            continue;
+        }
+        if let Some(skill) = guide(service) {
+            out.push_str(&format!(
+                "\n## Service guide: {}\n\n{}",
+                service.title(),
+                inline(skill)
+            ));
+        }
+    }
+    out
+}
+
+/// An ATX heading line: one to six `#` then a space or the end of the line.
+fn is_heading(line: &str) -> bool {
+    let rest = line.trim_start_matches('#');
+    (1..=6).contains(&(line.len() - rest.len())) && (rest.is_empty() || rest.starts_with(' '))
+}
+
+/// An entry the HTTP or Model table lists: `type: api` with an `/api/` path.
+fn http_entry(value: &Value) -> Option<(&str, &str, &str)> {
+    entry(value).filter(|e| value["type"].as_str() == Some("api") && e.2.starts_with("/api/"))
+}
+
+/// A SKILL.md as a section of this document: frontmatter and the leading
+/// `# ` title removed (the `## Service guide` heading replaces it), and every
+/// other heading outside a code fence one level deeper, so the skill nests
+/// under that heading.
+pub(super) fn inline(skill: &str) -> String {
+    let body = skill
+        .strip_prefix("---\n")
+        .and_then(|rest| {
+            rest.find("\n---\n")
+                .map(|end| &rest[end + "\n---\n".len()..])
+        })
+        .unwrap_or(skill)
+        .trim_start_matches('\n');
+    let body = match body.split_once('\n') {
+        Some((first, rest)) if first.starts_with("# ") => rest.trim_start_matches('\n'),
+        None if body.starts_with("# ") => "",
+        _ => body,
+    };
+    let mut out = String::with_capacity(body.len() + 64);
+    let mut fence: Option<&str> = None;
+    for line in body.lines() {
+        let marker = ["```", "~~~"]
+            .into_iter()
+            .find(|m| line.trim_start().starts_with(m));
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(open), Some(m)) if open == m => fence = None,
+            _ => {}
+        }
+        if fence.is_none() && marker.is_none() && is_heading(line) {
+            out.push('#');
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
     out
 }
 
@@ -126,10 +219,8 @@ fn table(out: &mut String, title: &str, entries: &[(&str, &str, &str)]) {
 /// AGENT-412 (C13): one subsection per HTTP connection that carries a route
 /// request policy in `/tools`, listing its rules as `METHODS PATH`.
 fn request_policy(out: &mut String, value: &Value) {
-    // Only entries the HTTP table listed (same test as `render`).
-    if value["type"].as_str() != Some("api")
-        || entry(value).is_none_or(|e| !e.2.starts_with("/api/"))
-    {
+    // Only entries the HTTP or Model table listed (same test as `render`).
+    if http_entry(value).is_none() {
         return;
     }
     let Some(name) = value["name"].as_str() else {

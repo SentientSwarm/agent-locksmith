@@ -230,3 +230,57 @@ def test_models_wrong_bearer_is_401(disc):
     resp = t.http("GET", "/models", token=BAD_BEARER)
     assert resp.status == 401
     assert resp.code == "invalid_credential"
+
+
+@pytest.fixture(scope="module")
+def seeded_codex(target_factory):
+    """A daemon whose seed catalog holds the codex model (shaped like
+    seed/catalog.yaml, upstream .../backend-api/codex, never called) and an agent
+    granted only that model."""
+    import shutil
+    import tempfile
+
+    from fakes.agt_support import codex_seed, sealing_key, write_seed
+
+    up = Upstream()
+    seed_dir = Path(tempfile.mkdtemp(prefix="agt-disc-seed-"))
+    seed = write_seed(seed_dir, [codex_seed(up)])
+    t = target_factory(label="agt-discovery-codex", upstream=False,
+                       env={"LOCKSMITH_OAUTH_SEALING_KEY": sealing_key(),
+                            "LOCKSMITH_SEED_PATH": str(seed)})
+    agent = enrol(t, "qa-agt-seeded-codex", ["codex"],
+                  {"codex": ["--oauth-session", "default"]})
+    yield t, agent, up
+    up.close()
+    shutil.rmtree(seed_dir, ignore_errors=True)
+
+
+@case("SMK-AGT-023", area="AGT", kind="positive",
+      covers=["agent.GET./skill", "agent.GET./models"])
+def test_seeded_codex_model_gets_the_codex_service_guide(seeded_codex):
+    """docs/reference/skill-reference.md#service-guides — an agent granted only the
+    seeded codex model sees it in a Model connections table of its personalized
+    /skill, with a service guide line and the locksmith-codex skill inlined once
+    (AGENT-414 F-004, AGENT-426: before 3.0.0 this agent got no codex guidance).
+    The upstream is never called."""
+    t, agent, up = seeded_codex
+    models = t.http("GET", "/models", token=agent["token"])
+    assert models.status == 200, models.text
+    codex = {e["name"]: e for e in models.json["models"]}["codex"]
+    assert codex["service"] == "codex" and codex["skill"] == "/skill/locksmith-codex"
+
+    resp = t.http("GET", "/skill", token=agent["token"])
+    assert resp.status == 200, resp.text
+    assert resp.headers.get("cache-control") == "private, no-cache, no-store"
+    personal = resp.text.split("## Personalized for", 1)[1]
+    assert "#### Model connections" in personal, personal
+    assert "| `codex` |" in personal
+    assert "Service guide: `/skill/locksmith-codex`" in personal
+    assert personal.count("\n## Service guide: Codex\n") == 1, personal
+    guide = personal.split("\n## Service guide: Codex\n", 1)[1]
+    for line in ("POST /api/<route>/responses", "`OpenAI-Beta`: forced to",
+                 "413 `codex_body_too_large`"):
+        assert line in guide, line
+    assert "No tools currently available" not in personal
+    assert "\n## Service guide:" not in t.http("GET", "/skill").text
+    assert up.count() == 0, "discovery called the upstream"

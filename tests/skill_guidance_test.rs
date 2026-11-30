@@ -13,6 +13,7 @@ fn personal() -> String {
         &[
             serde_json::json!({"name":"reference-ledger","description":"Text account check","type":"api","path":"/api/reference-ledger"}),
         ],
+        &[],
     )
 }
 
