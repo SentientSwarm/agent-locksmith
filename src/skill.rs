@@ -21,10 +21,16 @@ const SKILL_TEMPLATE: &str = concat!(
 /// C3): each is the repo file `skills/<name>/SKILL.md`, embedded at build time.
 /// A skill added under `skills/` gets its row here; the unit test
 /// `named_skills_match_the_skills_directory` fails until it does.
-const SERVICE_SKILLS: &[(&str, &str)] = &[(
-    "locksmith-codex",
-    include_str!("../skills/locksmith-codex/SKILL.md"),
-)];
+const SERVICE_SKILLS: &[(&str, &str)] = &[
+    (
+        "locksmith-codex",
+        include_str!("../skills/locksmith-codex/SKILL.md"),
+    ),
+    (
+        "locksmith-github",
+        include_str!("../skills/locksmith-github/SKILL.md"),
+    ),
+];
 
 /// The embedded skill served at `GET /skill/{name}`, or `None` for any other
 /// name. `locksmith` is the generic `/skill` text. Public and deployment

@@ -10,10 +10,17 @@ read endpoints on check runs and check suites (docs.github.com/en/rest/checks):
     GET /repos/{owner}/{repo}/check-suites/{id}
     GET /repos/{owner}/{repo}/check-suites/{id}/check-runs
 
-HEAD on the same paths answers the same status with no body. It records every
-request (it is an `agt_upstream.Upstream`, so `count()` / `last()` work) and
-answers anything else, including any other method, owner, repo or commit,
-with 404. Records stay in memory and never reach evidence: they hold the
+HEAD on the same paths answers the same status with no body. Two more
+answers serve the GitHub service skill (skills/locksmith-github):
+
+- `?per_page=1` on the commit's check-runs pages them: page 1 carries a
+  `Link: <...&page=2>; rel="next"` header pointing at the stub's own base URL,
+  as GitHub points at api.github.com, and page 2 has no next link.
+- `POST /graphql` answers `{"data":{"viewer":{"login":"example-user"}}}`.
+
+It records every request (it is an `agt_upstream.Upstream`, so `count()` /
+`last()` work) and answers anything else, including any other method, owner,
+repo or commit, with 404. Records stay in memory and never reach evidence: they hold the
 Authorization header Locksmith injects.
 
 The fixture is one commit in example-org/demo with two check suites and one
@@ -25,6 +32,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from fakes.agt_upstream import Record, Upstream, _UpstreamHandler
 
@@ -35,6 +43,7 @@ ACTIONS_RUN = 7001
 FAILING_RUN = 7002
 ACTIONS_SUITE = 6001
 APP_SUITE = 6002
+VIEWER = "example-user"
 
 _APPS = {
     ACTIONS_SUITE: {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"},
@@ -141,6 +150,33 @@ def answer(method: str, raw_path: str) -> tuple[int, object]:
     return not_found
 
 
+def respond(method: str, raw_path: str, base: str) -> tuple[int, object, dict]:
+    """(status, JSON document, extra headers): `answer` plus paging and GraphQL.
+
+    `base` is the stub's own URL, which next-page links point at.
+    """
+    url = urlsplit(raw_path)
+    if method == "POST" and url.path == "/graphql":
+        return 200, {"data": {"viewer": {"login": VIEWER}}}, {}
+    status, doc = answer(method, raw_path)
+    query = parse_qs(url.query)
+    if status != 200 or query.get("per_page") != ["1"] or "check_runs" not in doc:
+        return status, doc, {}
+    page = int((query.get("page") or ["1"])[0])
+    runs = doc["check_runs"]
+    if not 1 <= page <= len(runs):
+        return 200, {"total_count": len(runs), "check_runs": []}, {}
+    links = []
+    if page < len(runs):
+        links.append(f'<{base}{url.path}?per_page=1&page={page + 1}>; rel="next"')
+        links.append(f'<{base}{url.path}?per_page=1&page={len(runs)}>; rel="last"')
+    if page > 1:
+        links.append(f'<{base}{url.path}?per_page=1&page={page - 1}>; rel="prev"')
+        links.append(f'<{base}{url.path}?per_page=1&page=1>; rel="first"')
+    headers = {"Link": ", ".join(links)} if links else {}
+    return 200, {"total_count": len(runs), "check_runs": [runs[page - 1]]}, headers
+
+
 class _ChecksHandler(_UpstreamHandler):
     def _serve(self) -> None:
         owner: GithubChecks = self.server.owner
@@ -150,11 +186,13 @@ class _ChecksHandler(_UpstreamHandler):
         for name, value in self.headers.items():
             headers.setdefault(name.lower(), []).append(value)
         owner.record(Record(self.command, self.path, headers, body))
-        status, doc = answer(self.command, self.path)
+        status, doc, extra = respond(self.command, self.path, owner.url)
         payload = b"" if self.command == "HEAD" else json.dumps(doc).encode()
         try:
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            for name, value in extra.items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
