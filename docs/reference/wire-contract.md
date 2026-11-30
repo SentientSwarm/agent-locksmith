@@ -94,16 +94,34 @@ HTTP 200 text/markdown; charset=utf-8
 Cache-Control: private, no-cache, no-store        (personalised)
 Cache-Control: public, max-age=86400              (generic)
 
-# locksmith — agent: my-first-agent
-ACL-eligible tools (binding/source health checked at admission):
-  - anthropic at /api/anthropic/...
-  - openai    at /api/openai/...
-  - tavily    at /api/tavily/...
+---
+name: locksmith
+description: Use Locksmith, a credential proxy, to call HTTP connections and ...
+license: MIT
+metadata:
+  version: "3.0.0"
+---
+
+# Locksmith — agent skill
+...                                               (generic text, both forms)
+
+---                                               (personalised only)
+
+## Personalized for `my-first-agent`
+
+You're authenticated as **my-first-agent** (`public_id=...`).
+
+### Tools eligible under your ACL
 ...
 ```
 
-The agentskills.io format. Useful for an LLM-based agent to bootstrap
-its tool catalog at startup.
+The body follows the [Agent Skills](https://agentskills.io/specification)
+format. Both forms open with the same YAML frontmatter, `name: locksmith`,
+a `description`, `license: MIT` and `metadata.version` (the Locksmith
+release, for example `"3.0.0"`). There is no top-level `version` or
+`format` key; releases before 3.0.0 sent both. Useful for an LLM-based agent
+to bootstrap its tool catalog at startup. See the
+[`/skill` reference](skill-reference.md#frontmatter).
 
 ### `GET /tools` — kind=tool discovery
 

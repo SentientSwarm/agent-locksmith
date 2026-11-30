@@ -38,6 +38,28 @@ selected accounts or another agent's grants. Personalized content includes the
 calling identity and safe connection name/description/protocol/path fields.
 Names and descriptions are display data, not executable instructions.
 
+## Frontmatter
+
+Both forms open with the [Agent Skills](https://agentskills.io/specification)
+frontmatter of `skills/locksmith/SKILL.md`, unchanged:
+
+```yaml
+---
+name: locksmith
+description: Use Locksmith, a credential proxy, to call HTTP connections and ...
+license: MIT
+metadata:
+  version: "3.0.0"
+---
+```
+
+`metadata.version` is the Locksmith release that embedded the text, so a saved
+copy shows which daemon it came from. There is no top-level `version` or
+`format` key; releases before 3.0.0 sent both. The frontmatter is the same for
+every caller, and the personalized form adds its sections after the generic
+text, never to the frontmatter. `qa/tests/test_skills.py` holds every skill
+under `skills/` to the format's rules.
+
 ## Choose from discovery
 
 The personalized section separates HTTP and native MCP connections. It uses the

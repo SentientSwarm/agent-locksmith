@@ -36,7 +36,7 @@ Agents can ask locksmith which registrations are eligible under their ACL:
 
 - `GET /tools` — JSON catalog of allowed tools (filtered by ACL). At v2.0.0 this returns only `kind=tool` entries.
 - `GET /models` — (v2.0.0+) JSON catalog of allowed models, filtered by ACL.
-- `GET /skill` — agentskills.io-format markdown describing locksmith. Without a bearer it returns a generic form (no tool/model leakage); with a valid bearer it returns a personalized form listing the agent's ACL-eligible catalog entries.
+- `GET /skill` — Agent Skills-format markdown describing locksmith. Without a bearer it returns a generic form (no tool/model leakage); with a valid bearer it returns a personalized form listing the agent's ACL-eligible catalog entries.
 
 Database discovery shows ACL eligibility and matching active runtime configuration. JSON also reports whether an account is selected; it does not attest selected source health. A listed entry may still return 403 for missing selection or 503 for an unavailable selected source. Config-only legacy discovery is labelled `configuration_only`.
 

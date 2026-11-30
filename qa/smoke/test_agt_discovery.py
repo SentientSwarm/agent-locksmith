@@ -1,6 +1,8 @@
 """Agent discovery surfaces: /skill, /tools, /models
 (docs/reference/wire-contract.md "Endpoints")."""
 
+from pathlib import Path
+
 import pytest
 
 from fakes.agt_support import enrol, put_tool
@@ -8,6 +10,7 @@ from fakes.agt_upstream import Upstream
 
 case = pytest.mark.case
 WIRE = "docs/reference/wire-contract.md"
+SKILL_MD = Path(__file__).resolve().parents[2] / "skills" / "locksmith" / "SKILL.md"
 BAD_BEARER = "lk_qaAgtNotARealPublicId0.not-a-real-secret-value-for-agt-cases-00"
 
 
@@ -45,10 +48,17 @@ def disc(target_factory):
 @case("SMK-AGT-001", area="AGT", kind="positive", covers=["agent.GET./skill"])
 def test_skill_generic_without_bearer(disc):
     """docs/reference/wire-contract.md#get-skill--agent-skill-rendering — no bearer returns the generic form, same for every
-    requester, `Cache-Control: public, max-age=86400`, text/markdown."""
+    requester, `Cache-Control: public, max-age=86400`, text/markdown. It opens with
+    skills/locksmith/SKILL.md's Agent Skills frontmatter (AGENT-414 F-001)."""
     t, _ = disc
     first, second = t.http("GET", "/skill"), t.http("GET", "/skill")
     assert first.status == 200
+    source = SKILL_MD.read_text(encoding="utf-8")
+    frontmatter = source[: source.index("\n---\n", 3) + len("\n---\n")]
+    assert first.text.startswith(frontmatter), (
+        "generic /skill does not open with the skill's frontmatter"
+    )
+    assert "\nmetadata:\n  version: " in frontmatter and "\nformat:" not in frontmatter
     assert first.headers.get("cache-control") == "public, max-age=86400"
     assert first.headers.get("content-type", "").startswith("text/markdown")
     assert first.text == second.text

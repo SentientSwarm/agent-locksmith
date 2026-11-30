@@ -37,15 +37,28 @@ fn sha256_hex(text: &str) -> String {
         .collect()
 }
 
-// AGENT-414 I-001: recorded at the base commit 4a5b088, before the skill text
-// moved from src/ to skills/locksmith/. The move must not change one byte.
+// AGENT-414 I-001 recorded these at the base commit 4a5b088, before the skill
+// text moved from src/ to skills/locksmith/; the move changed no byte.
+// AGENT-414 F-001 then replaced the frontmatter (Agent Skills keys: name,
+// description, license, metadata.version), so the generic and personalized
+// values were re-recorded at F-001. The body after the frontmatter is still
+// the base text: BASE_GENERIC_BODY_SHA256 is the base value, unchanged.
 const BASE_GENERIC_SHA256: &str =
-    "9cb59273e46ac7efe8cf8c5c36392ad7abce95d0c7aa7945340e48987a0af3de";
+    "a8f66ab8a94be49b82acf0b96eb3e802d74e09b058fa9ad834edf1f2894bbe5b";
+const BASE_GENERIC_BODY_SHA256: &str =
+    "04878ed34c9011eac9513386d38828f10ef7ea5103d4c5153d1ea17e25ce0fa3";
 const BASE_PERSONALIZED_SHA256: &str =
-    "a8ee286609888a8e334f5f5a9b4f861316012ffab58d368e2af630aa6d7462ad";
+    "c8ebcb8eb3080ab15b8ced319b4fd7c29d4fddec1d251564a6bdf75090ec33b9";
 /// personal::render alone (the text after SKILL_TEMPLATE); F-004 changes it.
 const BASE_PERSONAL_RENDER_SHA256: &str =
     "49cb1f229acf80abb01aeae0c32e965eb36ac5e419e239aac769f4b1b0b76331";
+
+/// The generic text after its closing frontmatter line.
+fn after_frontmatter(text: &str) -> &str {
+    let rest = text.strip_prefix("---\n").expect("frontmatter opens");
+    let end = rest.find("\n---\n").expect("frontmatter closes");
+    &rest[end + "\n---\n".len()..]
+}
 
 #[test]
 fn skill_text_is_byte_identical_to_the_base_recording() {
@@ -54,6 +67,11 @@ fn skill_text_is_byte_identical_to_the_base_recording() {
     let personalized = render_authenticated(&id, &available);
     let personal_part = personal::render(&id, &available);
     assert_eq!(sha256_hex(&generic), BASE_GENERIC_SHA256, "generic /skill");
+    assert_eq!(
+        sha256_hex(after_frontmatter(&generic)),
+        BASE_GENERIC_BODY_SHA256,
+        "generic /skill body after the frontmatter"
+    );
     assert_eq!(
         sha256_hex(&personalized),
         BASE_PERSONALIZED_SHA256,

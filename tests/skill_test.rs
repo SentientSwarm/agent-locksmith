@@ -89,9 +89,25 @@ async fn unauthenticated_skill_returns_generic_markdown() {
     let body = resp.text();
     assert!(
         body.starts_with("---\n"),
-        "agentskills.io frontmatter present"
+        "Agent Skills frontmatter present"
     );
     assert!(body.contains("name: locksmith"));
+    // AGENT-414 F-001: Agent Skills keys only; the version lives under metadata.
+    let frontmatter = body[4..].split("\n---\n").next().unwrap_or("");
+    assert!(frontmatter.contains("license: MIT"), "{frontmatter}");
+    assert!(
+        frontmatter.contains(&format!(
+            "metadata:\n  version: \"{}\"",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{frontmatter}"
+    );
+    assert!(
+        !frontmatter
+            .lines()
+            .any(|l| l.starts_with("version:") || l.starts_with("format:")),
+        "no top-level version or format key: {frontmatter}"
+    );
     // Must NOT leak tool names from the active deployment.
     assert!(
         !body.contains("things"),
