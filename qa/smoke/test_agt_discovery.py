@@ -97,6 +97,86 @@ def test_skill_invalid_bearer_is_401(disc):
     assert resp.code == "invalid_credential"
 
 
+SKILLS = Path(__file__).resolve().parents[2] / "skills"
+NAMED = "docs/reference/wire-contract.md#get-skillname--one-embedded-skill"
+
+
+def served_skills() -> list[str]:
+    """Every skill under skills/: GET /skill/{name} serves exactly these."""
+    return sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md"))
+
+
+@case("SMK-AGT-008", area="AGT", kind="positive", covers=["agent.GET./skill/{name}"])
+def test_named_skill_serves_each_skill(disc):
+    """docs/reference/wire-contract.md#get-skillname--one-embedded-skill — every skill
+    under skills/ is 200 text/markdown, `public, max-age=86400`, the repo file byte for
+    byte (locksmith: the bearer-less /skill text), and the same body with a valid
+    bearer, with no catalog entry in it (AGENT-414 F-002)."""
+    t, agent = disc
+    names = served_skills()
+    assert "locksmith" in names
+    generic = t.http("GET", "/skill").text
+    for name in names:
+        want = generic if name == "locksmith" else (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+        for token in (None, agent["token"]):
+            resp = t.http("GET", f"/skill/{name}", token=token)
+            assert resp.status == 200, (name, token is not None, resp.status)
+            assert resp.headers.get("content-type") == "text/markdown; charset=utf-8"
+            assert resp.headers.get("cache-control") == "public, max-age=86400"
+            assert resp.text == want, f"/skill/{name} is not skills/{name}/SKILL.md"
+            for leak in ("agt-d-tool1", "agt-d-model1", "qa-agt-discovery"):
+                assert leak not in resp.text, f"/skill/{name} leaked {leak}"
+
+
+@case(
+    "SMK-AGT-009",
+    area="AGT",
+    kind="refusal",
+    covers=["agent.GET./skill/{name}"],
+    codes=["invalid_credential"],
+)
+def test_named_skill_invalid_bearer_is_401(disc):
+    """docs/reference/wire-contract.md#get-skillname--one-embedded-skill — a present but
+    invalid bearer is 401 invalid_credential, as on /skill (SMK-AGT-003)."""
+    t, _ = disc
+    for name in served_skills():
+        resp = t.http("GET", f"/skill/{name}", token=BAD_BEARER)
+        assert resp.status == 401, name
+        assert resp.code == "invalid_credential"
+
+
+@case(
+    "SMK-AGT-024",
+    area="AGT",
+    kind="refusal",
+    covers=["agent.GET./skill/{name}"],
+    codes=["not_found"],
+)
+def test_named_skill_unknown_is_404(disc):
+    """docs/reference/wire-contract.md#get-skillname--one-embedded-skill — an unknown,
+    empty, upper-case or traversal name is 404 not_found in the error envelope, with or
+    without a valid bearer, and the body never repeats the name."""
+    t, agent = disc
+    probes = {
+        "/skill/locksmith-nope-zq7": "locksmith-nope-zq7",
+        "/skill/": None,
+        "/skill/LOCKSMITH": "LOCKSMITH",
+        "/skill/Locksmith": "Locksmith",
+        "/skill/..%2Fskill": "..",
+        "/skill/locksmith%2Freferences": "references",
+        "/skill/locksmith%2Freferences%2Fcodex.md": "codex.md",
+    }
+    for path, echo in probes.items():
+        for token in (None, agent["token"]):
+            resp = t.http("GET", path, token=token)
+            assert resp.status == 404, (path, resp.status, resp.text[:200])
+            assert resp.json is not None, f"{path}: no error envelope"
+            assert resp.json["error"]["type"] == "not_found"
+            assert resp.code == "not_found"
+            if echo:
+                assert echo not in resp.text, f"{path} echoed {echo!r}"
+
+
 @case("SMK-AGT-004", area="AGT", kind="positive", covers=["agent.GET./tools"])
 def test_tools_is_acl_filtered_tool_kind_only(disc):
     """docs/reference/wire-contract.md#get-tools--kindtool-discovery — /tools returns ONLY kind=tool entries the agent's allowlist

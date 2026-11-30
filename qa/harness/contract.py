@@ -162,7 +162,11 @@ def check_source(contract: Contract, repo: Path, locksmith: Path | None) -> list
         if not src:
             errors.append(f"route {r['id']} has no source")
             continue
-        declared[(src["file"], src["route"], r["method"])] += 1
+        # `also`: further literals in the same file that are this endpoint's
+        # own degenerate forms (`/skill/` is `/skill/{name}` with an empty
+        # name), so one entry and its cases cover them.
+        for literal in [src["route"], *src.get("also", [])]:
+            declared[(src["file"], literal, r["method"])] += 1
     actual = source_routes(repo)
     for key in sorted(set(actual) | set(declared)):
         if actual[key] != declared[key]:

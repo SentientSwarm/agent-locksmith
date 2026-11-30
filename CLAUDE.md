@@ -181,6 +181,7 @@ Router is built by `app::build_app_full_with_oauth` in `src/app.rs`:
 ```
 /livez, /health, /readyz, /version             unauthenticated
 /skill                                         auth-optional (personalised when bearer present)
+/skill/{name}                                  auth-optional; one embedded skill (skills/), never personalised
 /tools                                         agent-authenticated; kind=tool, ACL-filtered
 /models                                        agent-authenticated; kind=model, ACL-filtered
 /mcp/{connection}                             current AgentIdentity; native lifecycle only

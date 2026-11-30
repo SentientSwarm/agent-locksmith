@@ -919,6 +919,18 @@ routes:
     file: src/app.rs
     route: /skill
   refusals: *id001
+- id: agent.GET./skill/{name}
+  listener: agent
+  method: GET
+  path: /skill/{name}
+  source:
+    file: src/app.rs
+    route: /skill/{name}
+    also:
+    - /skill/
+  refusals:
+  - invalid_credential
+  - not_found
 - id: agent.GET./tools
   listener: agent
   method: GET

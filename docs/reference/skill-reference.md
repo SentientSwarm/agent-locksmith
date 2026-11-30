@@ -60,6 +60,32 @@ every caller, and the personalized form adds its sections after the generic
 text, never to the frontmatter. `qa/tests/test_skills.py` holds every skill
 under `skills/` to the format's rules.
 
+## Fetch and install a skill
+
+`GET /skill/{name}` returns one embedded skill as a file you can save:
+`locksmith`, or a service skill named `locksmith-<service>` from the
+repository's `skills/` directory. It needs no bearer, every caller gets the
+same bytes (`public, max-age=86400`), and nothing in it depends on the
+deployment. A name the daemon does not embed is 404 `not_found`. The
+[wire contract](wire-contract.md#get-skillname--one-embedded-skill) has the
+full request and refusal table.
+
+To install a skill for a runtime that reads Agent Skills directories, save the
+body as `SKILL.md` in a directory named after the skill:
+
+```sh
+name=locksmith-github   # or locksmith, or another locksmith-<service>
+mkdir -p "$SKILLS_DIR/$name"
+curl --fail --silent --show-error "$LOCKSMITH_URL/skill/$name" \
+  -o "$SKILLS_DIR/$name/SKILL.md"
+```
+
+`$SKILLS_DIR` is your runtime's skills directory. The saved copy matches the
+repository file for the daemon's release (`metadata.version`), so fetch it again
+after an upgrade. A saved skill is generic: your own connections, grants and
+repair guidance still come from the personalized `/skill` and from `/tools` and
+`/models`.
+
 ## Choose from discovery
 
 The personalized section separates HTTP and native MCP connections. It uses the
@@ -161,7 +187,8 @@ native schemas; do not extract operation names by parsing this page or `/skill`.
 The handler calls the shared catalog once and passes the safe public projection
 to the renderer. Embedded generic sections are in `skills/locksmith/SKILL.md` and
 `skills/locksmith/references/*.md`; personalized display is in
-`src/skill/personal.rs`.
+`src/skill/personal.rs`. `src/skill.rs` holds the table of skills
+`/skill/{name}` serves, and a unit test fails when it and `skills/` differ.
 
 This correction changes guidance only: no new transport, auth mode, credential
 source, definition activation or provider acceptance. It ships in 3.0.0.

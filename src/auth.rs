@@ -41,7 +41,13 @@ pub async fn auth_middleware(
     // `AgentIdentity` (handler renders personalized) and a failure
     // returns 401 (don't silently downgrade — that would let an
     // attacker probe valid token formats by checking content variation).
-    if path == "/skill" && !req.headers().contains_key("authorization") {
+    // `/skill/{name}` (AGENT-414 F-002) follows the same rule; its body is
+    // the same for every caller either way.
+    let skill_path = path == "/skill"
+        || path
+            .strip_prefix("/skill/")
+            .is_some_and(|name| !name.contains('/'));
+    if skill_path && !req.headers().contains_key("authorization") {
         return next.run(req).await;
     }
 

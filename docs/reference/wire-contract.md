@@ -7,7 +7,7 @@ deployment.
 ## Authentication
 
 Every agent-facing endpoint (except `/livez`, `/readyz`, `/version`,
-`/skill`) requires a bearer token in the `Authorization` header:
+`/skill` and `/skill/{name}`) requires a bearer token in the `Authorization` header:
 
 ```
 Authorization: Bearer lk_<22-char-public-id>.<43-char-secret>
@@ -122,6 +122,37 @@ release, for example `"3.0.0"`). There is no top-level `version` or
 `format` key; releases before 3.0.0 sent both. Useful for an LLM-based agent
 to bootstrap its tool catalog at startup. See the
 [`/skill` reference](skill-reference.md#frontmatter).
+
+### `GET /skill/{name}` — one embedded skill
+
+Auth-optional, like `/skill`. Returns one skill the daemon embeds, by name:
+`locksmith` (the generic `/skill` text) or a service skill under the
+repository's `skills/` directory (`locksmith-<service>`). The body is the same
+for every caller and carries no deployment inventory: a valid bearer does not
+personalize it, and an invalid one is refused as on `/skill`.
+
+```
+GET /skill/locksmith-github
+
+HTTP 200 text/markdown; charset=utf-8
+Cache-Control: public, max-age=86400
+
+---
+name: locksmith-github
+description: ...
+---
+...                                               (skills/locksmith-github/SKILL.md, byte for byte)
+```
+
+| Request | Result |
+| --- | --- |
+| A served name, with or without a valid bearer | 200, the skill's bytes |
+| A served name with an invalid bearer | 401 `invalid_credential` |
+| Any other name: unknown, empty (`/skill/`), not lower case, or containing an encoded `/` | 404, type and code `not_found` |
+
+The 404 body never repeats the requested name. A service skill is its
+`SKILL.md` alone; `locksmith` is the same text `/skill` serves without a
+bearer. See [fetch and install a skill](skill-reference.md#fetch-and-install-a-skill).
 
 ### `GET /tools` — kind=tool discovery
 

@@ -51,6 +51,23 @@ def test_extra_source_route_is_named(tmp_path):
     assert errors == ["route GET /tools in src/admin/uds.rs: source has 1, contract has 0"]
 
 
+def test_also_literals_belong_to_their_entry(tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(FIXTURE, repo)
+    uds = repo / "src" / "admin" / "uds.rs"
+    uds.write_text(uds.read_text() + 'Router::new().route("/tools/", get(show));\n')
+    bare = write(tmp_path, ROUTES)
+    assert check_source(bare, repo, None) == [
+        "route GET /tools/ in src/admin/uds.rs: source has 1, contract has 0"
+    ]
+    show = dict(ROUTES[1], source={**ROUTES[1]["source"], "also": ["/tools/"]})
+    assert check_source(write(tmp_path, [ROUTES[0], show, *ROUTES[2:]]), repo, None) == []
+    # An `also` literal the source lacks is reported like any missing route.
+    assert check_source(write(tmp_path, [ROUTES[0], show, *ROUTES[2:]]), FIXTURE, None) == [
+        "route GET /tools/ in src/admin/uds.rs: source has 0, contract has 1"
+    ]
+
+
 def test_unparseable_route_fails_closed(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(FIXTURE, repo)

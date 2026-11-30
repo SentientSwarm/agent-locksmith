@@ -324,3 +324,86 @@ listen:
          the empty-list explainer despite a populated catalog"
     );
 }
+
+// AGENT-414 F-002 — GET /skill/{name}: each embedded skill, public and
+// cacheable, the same bytes with or without a bearer; a bad bearer is 401 as
+// on /skill; anything else is 404 not_found without echoing the name.
+#[tokio::test]
+async fn named_skill_serves_each_embedded_skill() {
+    let (_dir, server, bearer) = server_with_agent(Some(vec!["things".into()])).await;
+    let generic = server.get("/skill").await.text();
+    let names: Vec<&str> = agent_locksmith::skill::names().collect();
+    assert!(names.contains(&"locksmith"));
+    for name in names {
+        let path = format!("/skill/{name}");
+        let resp = server.get(&path).await;
+        resp.assert_status_ok();
+        let header = |h| {
+            resp.headers()
+                .get(h)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string()
+        };
+        assert_eq!(
+            header(axum::http::header::CONTENT_TYPE),
+            "text/markdown; charset=utf-8"
+        );
+        assert_eq!(
+            header(axum::http::header::CACHE_CONTROL),
+            "public, max-age=86400"
+        );
+        let body = resp.text();
+        let want = if name == "locksmith" {
+            generic.clone()
+        } else {
+            std::fs::read_to_string(format!(
+                "{}/skills/{name}/SKILL.md",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        };
+        assert_eq!(body, want, "{path} is not the embedded skill");
+
+        let authed = server
+            .get(&path)
+            .add_header("Authorization", bearer.clone())
+            .await;
+        authed.assert_status_ok();
+        assert_eq!(authed.text(), body, "{path} personalized for a bearer");
+        assert!(!authed.text().contains("skill-test-agent"));
+
+        let bad = server
+            .get(&path)
+            .add_header("Authorization", "Bearer lk_nope.nope")
+            .await;
+        bad.assert_status(axum::http::StatusCode::UNAUTHORIZED);
+        let v: serde_json::Value = bad.json();
+        assert_eq!(v["error"]["code"], "invalid_credential");
+    }
+}
+
+#[tokio::test]
+async fn named_skill_unknown_names_are_404_not_found() {
+    let (_dir, server, _bearer) = server_with_agent(Some(vec!["things".into()])).await;
+    for path in [
+        "/skill/nope-zz9",
+        "/skill/",
+        "/skill/Locksmith",
+        "/skill/..%2Fskill",
+        "/skill/locksmith%2Freferences",
+        "/skill/locksmith%2Freferences%2Fcodex.md",
+        "/skill/%FF",
+    ] {
+        let resp = server.get(path).await;
+        resp.assert_status(axum::http::StatusCode::NOT_FOUND);
+        let body = resp.text();
+        let v: serde_json::Value = serde_json::from_str(&body)
+            .unwrap_or_else(|e| panic!("{path}: not an envelope ({e}): {body:?}"));
+        assert_eq!(v["error"]["code"], "not_found", "{path}");
+        assert_eq!(v["error"]["type"], "not_found", "{path}");
+        for echo in ["nope-zz9", "Locksmith", "..", "references", "%"] {
+            assert!(!body.contains(echo), "{path} echoed {echo:?}: {body}");
+        }
+    }
+}

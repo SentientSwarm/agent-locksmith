@@ -514,6 +514,12 @@ fn router(state: Arc<AppState>) -> Router {
         // - Invalid bearer → 401 (no silent downgrade — preserves the
         //   §4.7.9 envelope contract).
         .route("/skill", routing::get(skill_handler))
+        // AGENT-414 F-002 (C3): one embedded skill by name, always the
+        // generic text, public and cacheable; auth-optional like /skill.
+        .route("/skill/{name}", routing::get(named_skill_handler))
+        // `{name}` never matches an empty segment: without this, `/skill/`
+        // would be a bare 404 rather than the not_found envelope.
+        .route("/skill/", routing::get(named_skill_handler))
         .route("/tools", routing::get(tools_handler))
         .route("/models", routing::get(models_handler))
         .route(
@@ -650,6 +656,28 @@ async fn skill_handler(
             crate::skill::render_unauthenticated(),
             "public, max-age=86400",
         ),
+    }
+}
+
+/// `/skill/{name}` — one embedded skill (`locksmith` or a service skill under
+/// `skills/`), the same bytes for every caller: a bearer is checked by the
+/// auth middleware like `/skill`'s, but never personalizes the body. Any other
+/// name, including one that fails path decoding, is 404 `not_found`; the body
+/// never echoes the requested name.
+async fn named_skill_handler(
+    name: Result<axum::extract::Path<String>, axum::extract::rejection::PathRejection>,
+) -> Response {
+    match name.ok().and_then(|n| crate::skill::named(&n.0)) {
+        Some(body) => skill_response(body.to_string(), "public, max-age=86400"),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {
+                "message": "Unknown skill",
+                "type": "not_found",
+                "code": "not_found",
+            }})),
+        )
+            .into_response(),
     }
 }
 

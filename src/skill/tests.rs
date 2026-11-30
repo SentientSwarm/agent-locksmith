@@ -331,3 +331,49 @@ fn request_policy_is_skipped_for_native_or_pathless_entries() {
     let personal = render_authenticated(&id, &listing);
     assert!(!personal.contains("Request policy for"));
 }
+
+/// AGENT-414 F-002: `GET /skill/{name}` serves exactly the skills under
+/// skills/, and each service skill is its repo file byte for byte. A skill
+/// added under skills/ without a SERVICE_SKILLS row (or a row left behind
+/// after a removal) fails here.
+#[test]
+fn named_skills_match_the_skills_directory() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("skills");
+    let mut on_disk: Vec<String> = std::fs::read_dir(&root)
+        .expect("skills/ exists")
+        .map(|e| e.expect("dir entry"))
+        .filter(|e| e.path().join("SKILL.md").is_file())
+        .map(|e| e.file_name().into_string().expect("utf-8 skill name"))
+        .collect();
+    on_disk.sort();
+    let mut served: Vec<&str> = names().collect();
+    served.sort();
+    assert_eq!(served, on_disk, "SERVICE_SKILLS and skills/ differ");
+    for name in names().filter(|n| *n != "locksmith") {
+        let file = std::fs::read_to_string(root.join(name).join("SKILL.md")).unwrap();
+        assert_eq!(named(name), Some(file.as_str()), "{name} is not its file");
+    }
+}
+
+#[test]
+fn named_locksmith_is_the_generic_skill() {
+    assert_eq!(named("locksmith"), Some(render_unauthenticated().as_str()));
+}
+
+#[test]
+fn named_refuses_everything_else() {
+    for name in [
+        "",
+        "Locksmith",
+        "LOCKSMITH",
+        "../skill",
+        "locksmith/references",
+        "locksmith/references/codex.md",
+        "references",
+        "locksmith-gitlab",
+        " locksmith",
+        "locksmith\n",
+    ] {
+        assert_eq!(named(name), None, "{name:?} should not be served");
+    }
+}

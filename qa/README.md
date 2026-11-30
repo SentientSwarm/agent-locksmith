@@ -22,7 +22,9 @@ the run `release_ready: false`. Harness self-tests:
 
 1. Checks `qa/surface.yaml` against the source: every route literal in `src/`
    and every `locksmith` leaf command must have an entry, and every entry must
-   exist. A mismatch fails the run.
+   exist. A mismatch fails the run. An entry's `source.also` lists further
+   literals in the same file that are the same endpoint's degenerate forms
+   (`/skill/` is `/skill/{name}` with an empty name); its cases cover them.
 2. Starts target T1 in a short-lived temporary directory: the shipped reference
    API (`examples/http-account-service.py`) as the upstream, a freshly minted
    operator, and `locksmithd` with a minimal config.
