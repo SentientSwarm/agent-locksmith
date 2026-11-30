@@ -73,7 +73,9 @@ the [agent quickstart](agents/quickstart.md): fetch your skill and routes,
 make a first call and read a refusal.
 
 The skills tell an agent how to use Locksmith. `GET /skill` returns the
-generic skill, and `GET /skill/<name>` returns one skill by name:
+generic skill; sent with your token, it adds your routes and inlines their
+service skills. `GET /skill/<name>` returns one skill by name, never
+personalized:
 
 - [`locksmith`](../skills/locksmith/SKILL.md): the generic skill.
 - Service skills:

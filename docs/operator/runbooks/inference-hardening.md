@@ -102,9 +102,9 @@ PR descriptions should note: "Tested locally with both ANTHROPIC_API_KEY and OPE
 
 ## 5. Migrating from `cloud:` to `egress:`
 
-The M0 `cloud: bool` field per tool entry has been replaced by `egress: direct | proxied` (R-F13). The deprecation registry (INF-24) translates the legacy field with a one-shot warning per process.
+The legacy `cloud: bool` field per tool entry has been replaced by `egress: direct | proxied` (R-F13). The deprecation registry (INF-24) translates the legacy field with a one-shot warning per process.
 
-**Old (M0):**
+**Legacy:**
 ```yaml
 tools:
   - name: github
@@ -113,7 +113,7 @@ tools:
     timeout_seconds: 30
 ```
 
-**New (M1):**
+**Current:**
 ```yaml
 tools:
   - name: github
@@ -132,7 +132,7 @@ Translation rules (applied at config load):
 | `cloud: true` | `egress: proxied` | One-shot WARN log; subsequent loads silent. |
 | `cloud: false` | `egress: direct` | Same. |
 | `timeout_seconds: N` | `timeouts.request_seconds: N` | One-shot WARN log; idle_seconds takes its default (60). |
-| `telemetry: { ... }` | (removed) | One-shot WARN log; field dropped entirely. M0's TelemetryConfig was dead code; OTel deferred per Q-19. |
+| `telemetry: { ... }` | (removed) | One-shot WARN log; field dropped entirely. The old telemetry block was never used; OTel deferred per Q-19. |
 
 **When you see a deprecation warning, the deployment still works** — the legacy field is interpreted. But the warning calls out the rename so you can update the file at your convenience. The `cloud:` deprecation is scheduled for removal in v0.3.0; both fields work in v0.2.x.
 
@@ -142,7 +142,7 @@ Translation rules (applied at config load):
 
 ## 6. Verifying graceful shutdown (INF-1)
 
-M0 only handled SIGINT (Ctrl-C). M1 also handles SIGTERM (the signal systemd sends on `systemctl stop`) and waits up to `shutdown.drain_window_seconds` (default 30) for in-flight requests.
+Locksmith handles SIGINT (Ctrl-C) and SIGTERM (the signal systemd sends on `systemctl stop`) and waits up to `shutdown.drain_window_seconds` (default 30) for in-flight requests.
 
 Verify locally:
 
@@ -182,20 +182,20 @@ For long-running streams:
 
 ---
 
-## 7. M0 → M1 health-endpoint changes
+## 7. Health endpoints
 
-M0's `/health` returned a JSON body with `{ status, uptime_seconds, tools, version }`. M1 splits this into k8s-style endpoints:
+Locksmith serves k8s-style health endpoints:
 
 | Endpoint | Body shape | Auth | Role |
 |----------|-----------|------|------|
 | `/livez` | `{ status: "live", uptime_seconds }` | None | systemd readiness, k8s livenessProbe |
 | `/readyz` | `{ status: "ready" \| "not_ready", reason?, tools? }` | None | k8s readinessProbe; 503 `database_unwritable` while the database takes no writes (AGENT-251), 503 `tool_credentials_unresolved` when any tool's credential is unresolved |
 | `/version` | `{ version, name }` | None | Incident response |
-| `/health` | Alias to `/livez` (200 + body) | None | M0 compat — existing systemd / Ansible probes keep working |
+| `/health` | Alias to `/livez` (200 + body) | None | Legacy alias — existing systemd / Ansible probes keep working |
 
-Operators using `/health` for HTTP-200 probes need no changes. Operators parsing the body should switch to `/livez` (matches the `/health` body shape exactly) and add `/readyz` polling if they want degraded-mode awareness.
+A `/health` probe that checks for HTTP 200 keeps working. A probe that parses the body should use `/livez` (same body as `/health`), plus `/readyz` for degraded-mode awareness.
 
-`/readyz` semantics in M1: returns 200 only when every tool that declares an `auth` block has a non-empty resolved credential. Since 3.0.0 it also returns 503 `database_unwritable` while the database takes no writes, and proxied requests are refused with 503 `audit_unavailable` until a write succeeds; see [when the database stops taking writes](../../concepts/architecture.md#when-the-database-stops-taking-writes). M2 introduces per-tool `on_secret_failure: degraded` (INF-4 / Q-17) to opt out of the readiness check.
+`/readyz` returns 200 only when every tool that declares an `auth` block has a non-empty resolved credential. Since 3.0.0 it also returns 503 `database_unwritable` while the database takes no writes, and proxied requests are refused with 503 `audit_unavailable` until a write succeeds; see [when the database stops taking writes](../../concepts/architecture.md#when-the-database-stops-taking-writes).
 
 ---
 
@@ -212,7 +212,7 @@ cargo test --tests
 # Pre-PR full matrix:
 ANTHROPIC_API_KEY=... OPENAI_API_KEY=... cargo test --tests
 
-# Targeted M1 acceptance:
+# Targeted acceptance tests:
 cargo test --test proxy_suite streaming_passthrough_test::
 cargo test --test proxy_suite inference_matrix_local_test::
 cargo test --test admin_suite config_strict_test::

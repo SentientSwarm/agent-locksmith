@@ -32,7 +32,7 @@
 
 | Path | Use when | Caveats |
 |------|----------|---------|
-| `value: "Bearer ${TOKEN}"` (legacy) | M0/M1 deployments mid-migration | One-shot deprecation warning per process; migrate to `from_env` |
+| `value: "Bearer ${TOKEN}"` (legacy) | Older configs not yet migrated | One-shot deprecation warning per process; migrate to `from_env` |
 | `value: { from_env: { var: TOKEN } }` | Container / dev / single-tenant boxes | Plaintext in env; visible to anyone who can `cat /proc/$pid/environ` |
 | `value: { from_file_sealed: { path: ... } }` | Production | Requires systemd-creds (or operator-managed tmpfs); recommended default |
 | `value: { from_vault: ... }` | Post-v2 only — stub today | `BackendError::NotImplemented`; live impl tracked at #71 |
