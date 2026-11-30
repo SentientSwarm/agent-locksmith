@@ -23,7 +23,7 @@ Database-backed listings require current eligibility and activation. A listing
 does not grant access, prove an account is selected or test its source. Even
 `account_selected: true` and `activation: active` retain
 `credential_readiness: not_checked`. Config-only legacy entries identify
-`configuration_only` and have no service descriptor.
+`configuration_only` and have no `http_service` descriptor.
 
 ## Service and skill fields
 
@@ -58,7 +58,7 @@ Model routes are listed there in a `Model connections` table. See the
 [`/skill` reference](../reference/skill-reference.md#service-guides).
 
 The operator sets the service as the route's `metadata.service`, or Locksmith
-infers it from the upstream host. A route write with an unknown service is
+infers it from the upstream host or the Codex profile. A route write with an unknown service is
 refused with 400 `invalid_metadata`, so you never see one. See the
 [CLI reference](../reference/cli-reference.md#route-service).
 

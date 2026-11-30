@@ -224,7 +224,7 @@ class ThreeZeroZeroChangelogTest(unittest.TestCase):
                      "`metadata.service`", "`invalid_metadata`"):
             self.assertIn(term, added)
         fixed = self.subsection("Fixed")
-        self.assertIn("seeded `codex` model now gets the Codex guidance", fixed)
+        self.assertIn("seeded `codex` model now gets the Codex service\n  skill", fixed)
 
     def test_section_doc_links_resolve(self):
         # Every relative link in the 3.0.0 section names a file, and its

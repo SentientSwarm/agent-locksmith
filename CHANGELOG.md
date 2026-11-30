@@ -85,11 +85,14 @@ forward. Read Upgrading, below, before you install it.
 
 ### Fixed
 
-- An agent granted only the seeded `codex` model now gets the Codex guidance
-  in its personalized `/skill` (AGENT-414, AGENT-426). Before, `/skill`
+- An agent granted only the seeded `codex` model now gets the Codex service
+  skill in its personalized `/skill` (AGENT-414, AGENT-426). Before, `/skill`
   matched the route name `codex` and left model routes out, so the seeded
   model got none. The service now comes from the route's `metadata.service`,
-  upstream host or Codex profile, the same rule the proxy uses.
+  upstream host or Codex profile, not its name. Without `metadata.service`,
+  the Codex case follows the route's Codex profile, as the proxy's Codex
+  behaviour does. `metadata.service` changes only discovery and `/skill`,
+  never what the proxy does.
 
 - Native MCP works under the shipped systemd units (AGENT-367). The
   destination check reads local addresses over netlink, which

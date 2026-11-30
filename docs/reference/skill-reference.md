@@ -117,7 +117,7 @@ bookkeeping still occurs. `/readyz` does not attest every selected source.
 
 An HTTP or model route that fronts a built-in service gets one line under the
 connection tables, in a `#### Service guides` list. Its `/tools` or `/models`
-entry carries the same service as `"service"` and the guide's path as
+entry carries the same service as `"service"` and the service skill's path as
 `"skill"`:
 
 ```json

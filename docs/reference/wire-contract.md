@@ -197,8 +197,8 @@ private. Legacy entries without a descriptor retain their existing behavior.
 
 An entry whose route fronts a built-in service also carries `"service"`
 (`codex`, `github`, `linear` or `slack`) and `"skill"`, the path of that
-service's skill (`/skill/locksmith-<service>`, served by `GET /skill/{name}`).
-Entries without a service have neither key. The service is the route's
+service's skill (`/skill/locksmith-<service>`). `GET /skill/{name}` serves
+that skill. Entries without a service have neither key. The service is the route's
 `metadata.service` when the operator set one, else Locksmith infers it from the
 upstream host or the Codex profile. A route write with any other
 `metadata.service` is refused with 400 `invalid_metadata`. See
@@ -236,7 +236,9 @@ Authorization: Bearer lk_...
 {
   "models": [
     {"name": "anthropic", "type": "api", "path": "/api/anthropic", "description": "Anthropic Messages API"},
-    {"name": "openai",    "type": "api", "path": "/api/openai",    "description": "OpenAI Responses + Chat Completions API"}
+    {"name": "openai",    "type": "api", "path": "/api/openai",    "description": "OpenAI Responses + Chat Completions API"},
+    {"name": "codex",     "type": "api", "path": "/api/codex",     "description": "OpenAI ChatGPT plan auth (codex CLI flow; device-code OAuth)",
+     "service": "codex", "skill": "/skill/locksmith-codex"}
   ]
 }
 ```
