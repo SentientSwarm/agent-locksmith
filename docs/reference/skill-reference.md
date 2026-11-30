@@ -137,8 +137,9 @@ Use safe phases/operation IDs in [native diagnostics](../operator/native-context
 Markdown headings are not a machine API. Use `/tools` and `/models` JSON plus
 native schemas; do not extract operation names by parsing this page or `/skill`.
 The handler calls the shared catalog once and passes the safe public projection
-to the renderer. Embedded generic sections are in `src/skill_template.md` and
-`src/skill/*.md`; personalized display is in `src/skill/personal.rs`.
+to the renderer. Embedded generic sections are in `skills/locksmith/SKILL.md` and
+`skills/locksmith/references/*.md`; personalized display is in
+`src/skill/personal.rs`.
 
 This correction changes guidance only: no new transport, auth mode, credential
 source, definition activation or provider acceptance. It ships in 3.0.0.

@@ -59,9 +59,12 @@ your Authorization and injects only the deliberately selected upstream credentia
 "#,
         );
         if http.iter().any(|e| e.0 == "codex") {
-            out.push_str(include_str!("codex.md"));
+            out.push_str(include_str!("../../skills/locksmith/references/codex.md"));
         }
-        out.push_str(&include_str!("personal_http.md").replace("{{public_id}}", &id));
+        out.push_str(
+            &include_str!("../../skills/locksmith/references/personal-http.md")
+                .replace("{{public_id}}", &id),
+        );
     }
     if !native.is_empty() {
         out.push_str(

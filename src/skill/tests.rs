@@ -19,6 +19,53 @@ fn tools(pairs: &[(&str, &str)]) -> Vec<Value> {
         .collect()
 }
 
+/// BASE_FIXTURE (AGENT-414 I-001, reused by F-004): agent `narrow-agent`
+/// granted one HTTP route `good` at /api/good with no upstream, so it resolves
+/// to no service; no `codex` route and no model route.
+fn base_fixture() -> (AgentIdentity, Vec<Value>) {
+    (
+        ident_with("narrow-agent", Some(&["good"]), None),
+        tools(&[("good", "Allowed tool")]),
+    )
+}
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+// AGENT-414 I-001: recorded at the base commit 4a5b088, before the skill text
+// moved from src/ to skills/locksmith/. The move must not change one byte.
+const BASE_GENERIC_SHA256: &str =
+    "9cb59273e46ac7efe8cf8c5c36392ad7abce95d0c7aa7945340e48987a0af3de";
+const BASE_PERSONALIZED_SHA256: &str =
+    "a8ee286609888a8e334f5f5a9b4f861316012ffab58d368e2af630aa6d7462ad";
+/// personal::render alone (the text after SKILL_TEMPLATE); F-004 changes it.
+const BASE_PERSONAL_RENDER_SHA256: &str =
+    "49cb1f229acf80abb01aeae0c32e965eb36ac5e419e239aac769f4b1b0b76331";
+
+#[test]
+fn skill_text_is_byte_identical_to_the_base_recording() {
+    let (id, available) = base_fixture();
+    let generic = render_unauthenticated();
+    let personalized = render_authenticated(&id, &available);
+    let personal_part = personal::render(&id, &available);
+    assert_eq!(sha256_hex(&generic), BASE_GENERIC_SHA256, "generic /skill");
+    assert_eq!(
+        sha256_hex(&personalized),
+        BASE_PERSONALIZED_SHA256,
+        "personalized /skill for BASE_FIXTURE"
+    );
+    assert_eq!(
+        sha256_hex(&personal_part),
+        BASE_PERSONAL_RENDER_SHA256,
+        "personal::render for BASE_FIXTURE"
+    );
+}
+
 #[test]
 fn unauthenticated_form_is_the_template_unchanged() {
     let s = render_unauthenticated();
@@ -98,8 +145,7 @@ fn authenticated_form_renders_tools_from_caller_provided_list() {
     // /tools does — `catalog_listing` applies the AgentIdentity
     // filter before returning). The renderer just emits whatever
     // it's given.
-    let id = ident_with("narrow-agent", Some(&["good"]), None);
-    let available = tools(&[("good", "Allowed tool")]);
+    let (id, available) = base_fixture();
     let s = render_authenticated(&id, &available);
     assert!(s.contains("`good`"), "tool in available list must appear");
     assert!(

@@ -7,13 +7,13 @@ mod personal;
 mod tests;
 
 const SKILL_TEMPLATE: &str = concat!(
-    include_str!("skill_template.md"),
+    include_str!("../skills/locksmith/SKILL.md"),
     "\n",
-    include_str!("skill/native.md"),
+    include_str!("../skills/locksmith/references/native-mcp.md"),
     "\n",
-    include_str!("skill/http.md"),
+    include_str!("../skills/locksmith/references/http.md"),
     "\n\n",
-    include_str!("skill/http_repair.md"),
+    include_str!("../skills/locksmith/references/http-repair.md"),
 );
 
 /// Generic, deployment-independent guidance. Certificate-only /skill is generic;

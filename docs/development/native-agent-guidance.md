@@ -6,7 +6,8 @@ public type/path. Rendering neither materializes credentials nor contacts an
 upstream; it adds no authorization decision. Authentication and catalog reads
 retain their existing audit/last-used bookkeeping.
 
-Generic sections live in `src/skill_template.md` and `src/skill/*.md`.
+Generic sections live in `skills/locksmith/SKILL.md` and
+`skills/locksmith/references/*.md`, embedded by `src/skill.rs`.
 `src/skill/personal.rs` selects safe display fields and separates personalized
 HTTP recipes from native instructions. Native connections are distinct from
 callable tools. Machine consumers use JSON discovery and complete native schemas,
