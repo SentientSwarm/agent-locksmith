@@ -24,6 +24,7 @@ See the [custody contract](../development/oauth-custody.md) and
    bearer/mtls    │   • /api/{tool}/{*path}  proxy hot path │
                   │   • /tools, /models       discovery     │
                   │   • /skill                personalised  │
+                  │   • /skill/{name}         one skill     │
                   │   • /livez, /readyz       health probes │
                   │                                         │
                   │   Admin listener (UDS)                  │
@@ -110,7 +111,11 @@ When an agent calls `POST /api/anthropic/v1/messages` with
 See [egress and inspection](egress-and-inspection.md) for what
 each egress mode enforces and what content inspection can and cannot catch.
 
-Steps 1–11 happen per request. The audit row is the operator's
+Steps 1–11 happen per request. Discovery (`/tools`, `/models`) and the
+skills (`/skill`, `/skill/{name}`) are not part of this flow: they read
+the catalog and never contact an upstream or resolve a credential (see
+[Agent guidance and service skills](#agent-guidance-and-service-skills-agent-414)).
+ The audit row is the operator's
 single source of truth for who-called-what-when. `/tools`, `/models` and
 personalized `/skill` show current finite eligibility and runtime activation.
 They can report `account_selected`, but never attest source health. A saved
@@ -235,6 +240,17 @@ the route backend tables (`registration_backends`, `backend_bindings`,
 
 The audit table can also mirror to a JSONL file (rotating, size-capped)
 so the audit log survives volume recreation.
+
+A route's service is not a table: an operator who sets one stores it as
+`metadata.service` on the `registrations` row, so it needs no migration (see
+[Agent guidance and service skills](#agent-guidance-and-service-skills-agent-414)).
+
+## What's built into the binary
+
+Agent guidance is not state. The skill texts under `skills/` in the repo
+are embedded at build time (`src/skill.rs:10`, `src/skill.rs:24`), so each
+binary serves the text of its own version and a restart or upgrade is the
+only way it changes. Nothing in the database or the YAML config edits it.
 
 ## What's transient (in-memory only)
 
@@ -366,6 +382,44 @@ in `**` where the upstream accepts `/` inside a parameter. See
 [ADR-0006](../adr/0006-route-request-policy.md) for the contract, its limits
 and the alternatives considered.
 
+## Agent guidance and service skills (AGENT-414)
+
+An agent learns how to use Locksmith, and the services behind its routes,
+from skills that Locksmith serves. What matters most here is that one source,
+the repo's `skills/` directory, feeds every surface, and that one resolver
+decides which service a route fronts.
+
+- **`skills/` is the source.** `skills/locksmith/` is the generic skill (its
+  `SKILL.md` plus `references/`). `skills/locksmith-{codex,github,linear,slack}/`
+  are the service skills. All follow the Agent Skills format, checked by
+  `qa/tests/test_skills.py`. The binary embeds them with `include_str!`
+  (`src/skill.rs:10`, `src/skill.rs:24`); no agent-facing text lives under
+  `src/`.
+- **The service resolver** (`Service::effective`,
+  `src/registrations/service.rs:89`) names an `http` route's service. An
+  explicit `metadata.service` wins. Otherwise the upstream host decides
+  (`api.github.com`, `slack.com`, `files.slack.com`, `api.linear.app`), and
+  then a codex profile. Native MCP routes never resolve. Route PUT and the
+  seed loader refuse a `metadata.service` outside the four values, or on a
+  native route, with 400 `invalid_metadata`.
+- **Discovery fields.** `/tools` and `/models` add `service` and `skill` (the
+  path `/skill/locksmith-<service>`) to each route that resolves
+  (`src/registrations/api.rs:80`).
+- **`GET /skill/{name}`** (`src/app.rs:519`) serves one embedded skill,
+  `locksmith` or a service skill, with the same bytes for every caller. It
+  is auth-optional and `public, max-age=86400`. Any other name is 404
+  `not_found`.
+- **The personalized `/skill`** reads both listings, tools and models
+  (`src/app.rs:632`). It lists model routes beside tool routes, names each
+  route's service guide, and inlines each reachable service's skill once
+  after the connection policy (`src/skill/personal.rs:127`).
+
+The operator's only part is `metadata.service`, needed for a host the
+resolver doesn't infer (a GitHub Enterprise server, the git route on
+`github.com`, a stub). No new process, listener, table or network connection
+is involved. See [ADR-0007](../adr/0007-agent-guidance-and-service-skills.md)
+for the decision, its costs and the alternatives considered.
+
 ## Slack workspace credential ingestion (AGENT-340)
 
 An HTTP tool can declare `metadata.slack_team_id` (`tool put --slack-team-id`).
@@ -375,3 +429,18 @@ key. The immutable expectation belongs to the route, while the credential
 selection still belongs to the binding. See the [scoped architecture](slack-workspace-architecture.md)
 and [ADR-0002](../adr/0002-slack-workspace-ingestion.md) for the contract, race
 boundary and limits. D-001 remains responsible for the broader Slack model.
+
+## Architecture decisions
+
+The ADRs under [`docs/adr/`](../adr/) record the decisions the sections
+above rest on, with their context, costs and rejected alternatives.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [ADR-0001](../adr/0001-binding-method-policy.md) | Keep upstream method policy with the binding | Accepted |
+| [ADR-0002](../adr/0002-slack-workspace-ingestion.md) | Check Slack workspace before sealing a token | Accepted |
+| [ADR-0003](../adr/0003-slack-route-and-binding.md) | Slack workspace is the route; identity and method policy are the binding | Accepted (rollout incomplete) |
+| [ADR-0004](../adr/0004-refuse-backend-switch-with-policy.md) | Refuse backend switching while method policies exist | Accepted |
+| [ADR-0005](../adr/0005-slack-unverified-credential-paths.md) | Refuse unverified stored selections and backends on Slack routes | Accepted |
+| [ADR-0006](../adr/0006-route-request-policy.md) | Restrict a route's requests with a route-level request policy | Accepted |
+| [ADR-0007](../adr/0007-agent-guidance-and-service-skills.md) | Vend agent guidance from `skills/` and name each route's service | Accepted |

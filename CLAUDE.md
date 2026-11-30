@@ -236,12 +236,15 @@ src/
   cli/                     locksmith CLI: client.rs (UDS/HTTPS), commands/{agent,audit,bootstrap,bootstrap_operator,export,infra,model,mtls,oauth,registration,self_svc,tool}.rs
   definitions/             Strict offline definition schema/API; immutable revisions and disabled pins
   registrations/           Phase E: kind enum, AuthSpec, validators, RegistrationRepository, Catalog cache, seed_loader, legacy_bootstrap, admin api
+  registrations/service.rs AGENT-414: Service resolver (explicit metadata.service, else upstream host, else codex profile); names the /skill/locksmith-<svc> for /tools, /models and /skill
+  skill.rs, skill/         /skill + /skill/{name}: embeds skills/ via include_str!; personal.rs renders the personalized form and inlines service skills
   oauth/                   Phase F + G + G2: SealingKey (AES-GCM), OauthSessionRepository (label-aware + account_id), refresh task + RefreshLockMap, jwt.rs (chatgpt_account_id extraction), admin handlers
   codex_body.rs            Phase G3: pure-functional fixup() for codex /responses request bodies — inject store:false / stream:true / instructions, top-level parse only
   repo/agent_creds.rs      Phase G: AgentCredentialRepository — per-agent credential overrides keyed on (agent_id, registration)
   shutdown.rs              ShutdownCoordinator + drain window
   telemetry.rs             tracing-subscriber JSON setup
   deprecation.rs           one-shot warnings for legacy config shapes
+skills/                    Agent guidance source (ADR-0007): locksmith/ (generic SKILL.md + references/) and locksmith-{codex,github,linear,slack}/ service skills, Agent Skills format
 tests/                     integration tests: *_suite.rs group files by path; standalone binaries in Cargo.toml
 benches/audit_write_bench  criterion bench — validates A-2 / INF-26 audit throughput
 migrations/                SQLite schema (embedded into the binary)
