@@ -14,7 +14,11 @@ at `https://files.slack.com`. Method arguments are read from the query
 string, a form body or a JSON body, as Slack reads them.
 
 Every answer except the file download is HTTP 200 with Slack's `ok` field.
-A bearer other than the stub's synthetic token gets `ok:false invalid_auth`
+`teams` maps extra synthetic tokens to a team id: `auth.test` answers each
+with its team, and a token of the stub's own team (TEAM_ID) is authorized for
+every method, as a second app's bot token would be. A token of another team
+answers only `auth.test`, which is how Locksmith's workspace check refuses it.
+A bearer other than these gets `ok:false invalid_auth`
 (and 404 on the file path, which never answers JSON); an unknown method gets
 `ok:false unknown_method`; an unknown channel gets `ok:false
 channel_not_found`. `rate_limit_once(method)` makes the next call to that
@@ -81,8 +85,9 @@ def _params(raw_path: str, headers: dict, body: bytes) -> dict:
 class SlackApi(Upstream):
     """Recording Slack Web API and files stub (see the module docstring)."""
 
-    def __init__(self, token: str = TOKEN) -> None:
+    def __init__(self, token: str = TOKEN, teams: dict[str, str] | None = None) -> None:
         self.token = token
+        self.teams = {token: TEAM_ID} | (teams or {})
         self.limited: set[str] = set()
         self.posted: list[dict] = []
         self.history: list[dict] = [
@@ -120,7 +125,9 @@ class SlackApi(Upstream):
     ) -> tuple[int, str, bytes, dict]:
         """(status, content type, payload, extra headers) for one request."""
         path = urlsplit(raw_path).path
-        authorized = (headers.get("authorization") or [""])[0] == f"Bearer {self.token}"
+        bearer = (headers.get("authorization") or [""])[0].removeprefix("Bearer ")
+        team = self.teams.get(bearer)
+        authorized = team == TEAM_ID
         if path.startswith("/files-pri/"):
             if verb == "GET" and path == FILE_PATH and authorized:
                 return 200, "text/plain", FILE_TEXT.encode(), {}
@@ -138,6 +145,10 @@ class SlackApi(Upstream):
                     json.dumps(doc).encode(),
                     {"Retry-After": "1"},
                 )
+        if method == "auth.test" and team is not None and team != TEAM_ID:
+            doc = {"ok": True, "team": "other-workspace", "team_id": team}
+            doc |= {"user": "other-bot", "user_id": BOT_USER, "bot_id": BOT_ID}
+            return 200, "application/json; charset=utf-8", json.dumps(doc).encode(), {}
         doc = self._call(method, verb, _params(raw_path, headers, body), authorized)
         return 200, "application/json; charset=utf-8", json.dumps(doc).encode(), {}
 
