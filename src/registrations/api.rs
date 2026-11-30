@@ -76,6 +76,16 @@ pub async fn list_public(
                     value["compact_path"] = format!("/mcp/{}/compact", r.registration.name).into();
                 }
             }
+            // AGENT-414 (C2): the route's service and its service skill.
+            if let Some(service) = super::Service::effective(
+                &r.registration.metadata,
+                &r.registration.upstream,
+                r.registration.protocol,
+                r.registration.profile,
+            ) {
+                value["service"] = service.as_str().into();
+                value["skill"] = service.skill_path().into();
+            }
             if let Ok(Some(service)) = super::http_service::from_metadata(&r.registration.metadata)
             {
                 value["http_service"] = json!(service);
@@ -525,6 +535,11 @@ pub async fn op_put(
         Ok(p) => p,
         Err(e) => return registration_error_response(&e),
     };
+    // AGENT-414 (C2): `metadata.service` names one of the four built-in
+    // services, on an http route only. Refused before any read or write.
+    if let Err(e) = super::Service::validate(body.metadata.as_ref(), body.protocol) {
+        return registration_error_response(&e);
+    }
     if let Err(e) = super::protocol::validate(
         body.protocol,
         body.mcp.as_ref(),

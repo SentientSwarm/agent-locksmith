@@ -401,3 +401,89 @@ async fn ts129b_invalid_charset_400() {
     let body: serde_json::Value = resp.json();
     assert_eq!(body["error"]["code"], "invalid_name");
 }
+
+// ─── AGENT-414 F-003: metadata.service is one of four, on http routes ───────
+#[tokio::test]
+async fn metadata_service_outside_the_four_is_refused_and_stores_nothing() {
+    let h = setup().await;
+    let put = |path: &'static str, body: serde_json::Value| {
+        let server = &h.server;
+        let auth = auth_header(&h);
+        async move {
+            server
+                .put(path)
+                .add_header("authorization", auth)
+                .json(&body)
+                .await
+        }
+    };
+    let code = |r: &axum_test::TestResponse| {
+        let b: serde_json::Value = r.json();
+        b["error"]["code"].as_str().unwrap_or_default().to_string()
+    };
+    let ok = json!({ "upstream": "https://ghe.example/api/v3", "auth": { "kind": "none" },
+                     "metadata": { "service": "github" } });
+    put("/admin/operator/tools/ghe", ok.clone())
+        .await
+        .assert_status_ok();
+    put(
+        "/admin/operator/models/m",
+        json!({ "upstream": "https://chatgpt.com/backend-api/codex",
+                "auth": { "kind": "none" }, "metadata": { "service": "codex" } }),
+    )
+    .await
+    .assert_status_ok();
+
+    for bad in [
+        json!("gitlab"),
+        json!("GitHub"),
+        json!(""),
+        json!(7),
+        json!(null),
+    ] {
+        for (path, kind) in [
+            ("/admin/operator/tools/ghe", "tools"),
+            ("/admin/operator/tools/fresh", "tools"),
+            ("/admin/operator/models/m", "models"),
+        ] {
+            let r = put(
+                path,
+                json!({ "upstream": "https://other.example", "auth": { "kind": "none" },
+                        "metadata": { "service": bad } }),
+            )
+            .await;
+            assert_eq!(r.status_code(), 400, "{kind} {bad}");
+            assert_eq!(code(&r), "invalid_metadata", "{kind} {bad}");
+        }
+    }
+    // Native MCP route carrying a valid service: misplaced, refused.
+    let r = put(
+        "/admin/operator/tools/native",
+        json!({ "protocol": "mcp_streamable_http", "upstream": "https://mcp.example/mcp",
+                "egress": "direct", "auth": { "kind": "none" },
+                "metadata": { "service": "github" } }),
+    )
+    .await;
+    assert_eq!(r.status_code(), 400);
+    assert_eq!(code(&r), "invalid_metadata");
+
+    // Nothing changed: the old rows are intact, the new names absent.
+    let get = |path: &'static str| {
+        let server = &h.server;
+        let auth = auth_header(&h);
+        async move { server.get(path).add_header("authorization", auth).await }
+    };
+    let ghe: serde_json::Value = get("/admin/operator/tools/ghe").await.json();
+    assert_eq!(ghe["upstream"], "https://ghe.example/api/v3");
+    assert_eq!(ghe["metadata"]["service"], "github");
+    let m: serde_json::Value = get("/admin/operator/models/m").await.json();
+    assert_eq!(m["metadata"]["service"], "codex");
+    for path in [
+        "/admin/operator/tools/fresh",
+        "/admin/operator/tools/native",
+    ] {
+        get(path)
+            .await
+            .assert_status(axum::http::StatusCode::NOT_FOUND);
+    }
+}

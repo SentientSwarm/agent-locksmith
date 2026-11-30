@@ -179,6 +179,12 @@ Use the [versioned HTTP service contract](../agents/http-services.md) to constru
 its descriptions do not enforce method/path grants. Unrelated metadata stays
 private. Legacy entries without a descriptor retain their existing behavior.
 
+An entry whose route fronts a built-in service also carries `service`
+(`codex`, `github`, `linear` or `slack`) and `skill`, the path of that
+service's skill (`/skill/locksmith-<service>`). Entries without a service have
+neither key. See [Route service](cli-reference.md#route-service) for how a
+route gets one.
+
 An entry whose route has a request policy also carries `request_policy`, the
 rules Locksmith enforces on `/api/{tool_name}/...`; entries without one have
 no such key:

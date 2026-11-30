@@ -19,6 +19,13 @@ An optional `http_service` supplies the operation contract below. Entries withou
 it remain supported legacy connections: obtain their public API instructions
 from the operator; do not infer an operation from the registration name.
 
+An entry can also name the service its route fronts: `service` is one of
+`codex`, `github`, `linear` or `slack`, and `skill` is the path of that
+service's skill, such as `/skill/locksmith-github`. Fetch the skill to learn
+how to call the service through Locksmith. Entries for any other service
+have neither key. The operator sets the service, or Locksmith infers it from
+the upstream host (see the [CLI reference](../reference/cli-reference.md#route-service)).
+
 Database-backed listings require current eligibility and activation. A listing
 does not grant access, prove an account is selected or test its source. Even
 `account_selected: true` and `activation: active` retain

@@ -353,3 +353,42 @@ async fn ts165c_missing_file_is_skip() {
     assert!(all.is_empty(), "missing seed file = no rows loaded");
     assert!(repo.get_seed_version().await.unwrap().is_none());
 }
+
+// ─── AGENT-414 F-003: seed metadata.service is checked like PUT ────────────
+#[tokio::test]
+async fn seed_metadata_service_outside_the_four_is_refused() {
+    let (_dir, repo) = fresh().await;
+    let good = r#"
+version: "2.0.0"
+entries:
+  - name: ghe
+    kind: tool
+    upstream: "https://ghe.example/api/v3"
+    auth:
+      kind: none
+    metadata:
+      service: github
+"#;
+    seed_loader::apply_catalog(&repo, good).await.unwrap();
+    for (name, extra, service) in [
+        ("bad", "", "gitlab"),
+        (
+            "native",
+            "    protocol: mcp_streamable_http\n    egress: direct\n",
+            "github",
+        ),
+    ] {
+        let bad = format!(
+            "version: \"2.1.0\"\nentries:\n  - name: {name}\n    kind: tool\n    upstream: \"https://x.example/mcp\"\n{extra}    auth:\n      kind: none\n    metadata:\n      service: {service}\n"
+        );
+        let err = seed_loader::apply_catalog(&repo, &bad).await.unwrap_err();
+        assert!(err.to_string().contains("service"), "{name}: {err}");
+        assert!(repo.get(name).await.unwrap().is_none(), "{name} stored");
+    }
+    // The earlier row and seed version are untouched.
+    assert_eq!(repo.list(None).await.unwrap().len(), 1);
+    assert_eq!(
+        repo.get_seed_version().await.unwrap().as_deref(),
+        Some("2.0.0")
+    );
+}

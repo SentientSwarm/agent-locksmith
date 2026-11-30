@@ -282,3 +282,96 @@ async fn ts134b_disabled_hidden_from_discovery() {
     assert_eq!(names, vec!["tavily"]);
     assert!(!names.contains(&"github"));
 }
+
+// ─── AGENT-414 F-003: discovery names each route's service and skill ────────
+#[tokio::test]
+async fn service_and_skill_are_listed_for_resolving_routes() {
+    let with_upstream = |mut r: Registration, upstream: &str| {
+        r.upstream = upstream.to_string();
+        r
+    };
+    let mut ghe = tool("ghe");
+    ghe.upstream = "https://github.internal.example/api/v3".into();
+    ghe.metadata = serde_json::json!({ "service": "github" });
+    let mut forced = tool("forced");
+    forced.upstream = "https://api.github.com".into();
+    forced.metadata = serde_json::json!({ "service": "linear" });
+    let (_dir, h) = setup_with_seed(
+        None,
+        vec![
+            with_upstream(tool("gh"), "https://api.github.com"),
+            with_upstream(tool("lin"), "https://API.linear.app/graphql"),
+            with_upstream(tool("sl"), "https://slack.com/api"),
+            with_upstream(tool("near"), "https://api.github.com.example.net"),
+            ghe,
+            forced,
+            tool("plain"),
+            with_upstream(model("codex"), "https://chatgpt.com/backend-api/codex"),
+            model("other"),
+        ],
+    )
+    .await;
+
+    let get = |path: &'static str| {
+        let server = &h.server;
+        let bearer = h.bearer_header.clone();
+        async move {
+            let body: serde_json::Value = server
+                .get(path)
+                .add_header("authorization", &bearer)
+                .await
+                .json();
+            body
+        }
+    };
+    let tools = get("/tools").await;
+    let models = get("/models").await;
+    let mut seen = std::collections::BTreeMap::new();
+    for e in tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(models["models"].as_array().unwrap())
+    {
+        let name = e["name"].as_str().unwrap().to_string();
+        match (e.get("service"), e.get("skill")) {
+            (Some(s), Some(k)) => {
+                let s = s.as_str().unwrap();
+                assert_eq!(k.as_str().unwrap(), format!("/skill/locksmith-{s}"));
+                seen.insert(name.clone(), Some(s.to_string()));
+            }
+            (None, None) => {
+                seen.insert(name.clone(), None);
+            }
+            other => panic!("{name}: service and skill must come together, got {other:?}"),
+        }
+        // Every other key is the pre-F-003 projection.
+        let mut keys: Vec<&str> = e.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.retain(|k| !matches!(*k, "service" | "skill"));
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "account_selected",
+                "activation",
+                "credential_readiness",
+                "description",
+                "name",
+                "path",
+                "type"
+            ],
+            "{name}"
+        );
+    }
+    let want = |s: &str| Some(s.to_string());
+    assert_eq!(seen["gh"], want("github"));
+    assert_eq!(seen["lin"], want("linear"));
+    assert_eq!(seen["sl"], want("slack"));
+    assert_eq!(seen["ghe"], want("github"));
+    assert_eq!(seen["forced"], want("linear"));
+    assert_eq!(seen["codex"], want("codex"));
+    assert_eq!(seen["near"], None);
+    assert_eq!(seen["plain"], None);
+    assert_eq!(seen["other"], None);
+    assert_eq!(seen.len(), 9);
+}

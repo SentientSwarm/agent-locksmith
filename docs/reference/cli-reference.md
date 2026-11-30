@@ -254,7 +254,7 @@ validation and compatibility details.
 | `--timeout-request <secs>` | Per-request timeout. Defaults server-side. |
 | `--timeout-idle <secs>` | Per-read idle timeout. Defaults server-side. |
 | `--body-limit <bytes>` | Max size of the agent's request body forwarded upstream. A larger body returns 400 `bad_request`. Defaults 10 MiB. |
-| `--metadata k=v` | Per-kind metadata. Repeatable. |
+| `--metadata k=v` | Per-kind metadata. Repeatable. `service=codex\|github\|linear\|slack` names the route's service for agent discovery; see "Route service" below. |
 | `--protocol http\|mcp_streamable_http` | Registration protocol; omitted means HTTP, including full replacement updates. Native is tool-only. |
 | `--mcp-config-file <path>` | Strict native JSON config (`protocol_version`, optional `allow_private_destination`), required for native. See [native setup](../operator/native-mcp.md). |
 | `--metadata-file <path>` | Complete JSON metadata value, replacing existing metadata without merging. Mutually exclusive with `--metadata`. Supports nested `http_service` descriptions. |
@@ -283,6 +283,36 @@ selections are kept.
 # Codex behaviour for a route whose upstream is an account broker
 locksmith model put codex-pool --upstream http://127.0.0.1:43210 \
   --auth bearer=CODEX_POOL_KEY --egress direct --profile openai-codex-responses
+```
+
+### Route service
+
+A route's service tells agents which service skill to read. `/tools` and
+`/models` list it as `service` with the skill's path as `skill`, for example
+`"service": "github", "skill": "/skill/locksmith-github"`.
+
+An HTTP route gets its service in one of two ways:
+
+1. **Explicit.** `--metadata service=<name>` sets it. The name is one of
+   `codex`, `github`, `linear` or `slack`, and it wins over the upstream. Use
+   it for GitHub Enterprise, a broker, or any other host that fronts one of
+   these services.
+2. **Inferred.** Without it, Locksmith reads the upstream host: `api.github.com`
+   is `github`, `slack.com` and `files.slack.com` are `slack`, and
+   `api.linear.app` is `linear`. The host must match exactly
+   (case-insensitive), with no port. A route with the Codex profile (see
+   "Route profiles" above) is `codex`.
+
+Any other route has no service, and its discovery entry has neither key.
+Native MCP routes never have one. A `put` whose `service` is any other value,
+or that sets `service` on a native MCP route, is refused with HTTP 400
+`invalid_metadata` (CLI exit 1), and nothing is saved. The seed catalog is
+checked the same way.
+
+```bash
+# A GitHub Enterprise route: the upstream host alone would not name GitHub
+locksmith tool put github-enterprise --upstream https://github.example.com/api/v3 \
+  --auth bearer=GHE_TOKEN --metadata service=github
 ```
 
 ### Route backends

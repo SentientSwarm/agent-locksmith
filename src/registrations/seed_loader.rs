@@ -195,6 +195,13 @@ async fn apply_catalog_parsed(
                 error,
             })?;
         }
+        super::Service::validate(entry.metadata.as_ref(), entry.protocol).map_err(|error| {
+            SeedLoadError::Entry {
+                name: entry.name.clone(),
+                kind: entry.kind.to_string(),
+                error,
+            }
+        })?;
         super::protocol::validate(
             entry.protocol,
             entry.mcp.as_ref(),

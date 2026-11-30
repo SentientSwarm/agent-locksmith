@@ -32,6 +32,7 @@ pub mod profile;
 pub mod protocol;
 pub mod repo;
 pub mod seed_loader;
+pub mod service;
 pub mod slack_workspace;
 pub mod upstream_ca;
 pub mod validators;
@@ -42,6 +43,7 @@ pub use kind::Kind;
 pub use profile::RouteProfile;
 pub use protocol::{McpConfig, Protocol};
 pub use repo::{Registration, RegistrationRepository};
+pub use service::Service;
 pub use validators::{MAX_NAME_LEN, RESERVED_NAMES, validate_name, validate_upstream};
 
 /// Registration-layer errors. Wire-rendering happens in `api.rs` (E.3).
