@@ -1,6 +1,7 @@
 """UAT fixtures: one journey per module, over the guide page the module names.
 
-A journey module sets PAGE (a file under docs/guide/) and PORTS (env names
+A journey module sets PAGE (a file under docs/guide/, or a repo-relative path
+for another executable page such as docs/services/github.md) and PORTS (env names
 pinned to free ports). Its checkpoints run in file order; once one fails, the
 rest of that journey report NOT_EXERCISED instead of failing on stale state.
 """
@@ -9,7 +10,13 @@ from pathlib import Path
 
 import pytest
 
-GUIDE = Path(__file__).resolve().parents[2] / "docs" / "guide"
+REPO = Path(__file__).resolve().parents[2]
+GUIDE = REPO / "docs" / "guide"
+
+
+def page_path(page: str) -> Path:
+    """A bare name is a guide page; a name with a directory is repo-relative."""
+    return REPO / page if "/" in page else GUIDE / page
 
 
 @pytest.fixture(scope="module")
@@ -20,7 +27,7 @@ def journey(request):
             "run UAT through qa/run.py --suite uat, which supplies the QA plugin"
         )
     module = request.module
-    j = plugin.make_journey(GUIDE / module.PAGE, tuple(getattr(module, "PORTS", ())))
+    j = plugin.make_journey(page_path(module.PAGE), tuple(getattr(module, "PORTS", ())))
     module._journey = j
     try:
         yield j

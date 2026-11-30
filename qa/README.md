@@ -143,8 +143,18 @@ known_gaps:
 
 ## UAT
 
-The user guide under `docs/guide/` is also the UAT script. A shell block
-after `<!-- uat:step NAME -->` runs verbatim; `<!-- uat:step NAME bg -->`
+The executable pages are the UAT script. They are every page of the user
+guide (`docs/guide/*.md`) plus these, listed in `EXTRA` in
+`qa/harness/uat.py`:
+
+- `docs/services/github.md`, `docs/services/slack.md`, `docs/services/linear.md`
+- `docs/agents/quickstart.md`
+- `skills/locksmith-github/SKILL.md`, `skills/locksmith-slack/SKILL.md`,
+  `skills/locksmith-linear/SKILL.md`
+
+A listed page that doesn't exist yet is skipped; any other page is not
+executable, however it is marked. A shell block after
+`<!-- uat:step NAME -->` runs verbatim; `<!-- uat:step NAME bg -->`
 starts a long-running process. Each `qa/uat/test_NN_*.py` module drives one
 page in order and asserts checkpoints `UAT-<persona>-<journey>-CP<n>`
 (personas: OPR operator, AGT agent developer, OWN account owner, AUD
@@ -157,13 +167,18 @@ NOT_EXERCISED.
 
 Each journey runs with a fresh `HOME` under `/tmp`, the binaries under test
 first on `PATH`, and its ports pinned free through env names the page reads
-with `${NAME:-default}`. Every executed step yields a transcript and a
+with `${NAME:-default}`. A module's `PAGE` is a file name for a guide page,
+or a repo-relative path for any other executable page
+(`PAGE = "docs/services/github.md"`). Every executed step yields a transcript and a
 terminal figure (SVG, drawn from redacted text). Consent journeys add
 browser screenshots taken with installed Chrome through Playwright.
 
-The run fails when a page references a figure the run did not produce, or
-when a marked step never ran. The bundle's `guide/` holds the pages rendered
-with that run's figures, plus `NOT-EXECUTED.md`, which lists the unmarked
-shell blocks. `--publish-figures` refreshes `docs/guide/img/` from a passing
-run. Values that appear literally in the guide, such as the synthetic demo
+The run fails when a marked step on any executable page never ran, or when a
+guide page references a figure the run did not produce. Figures are optional
+outside `docs/guide/`: those pages are not checked for figures, and
+`--publish-figures` writes only `docs/guide/img/`. The bundle's `guide/`
+holds every executable page under its repo-relative path (guide pages
+rendered with that run's figures), plus `NOT-EXECUTED.md`, which lists each
+page's unmarked shell blocks. `--publish-figures` refreshes `docs/guide/img/`
+from a passing run. Values that appear literally in the guide, such as the synthetic demo
 accounts, are not treated as secrets.

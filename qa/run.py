@@ -49,7 +49,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--suite",
         choices=("smoke", "uat"),
         default="smoke",
-        help="smoke: contract cases; uat: guide journeys under docs/guide",
+        help="smoke: contract cases; uat: journeys over the executable pages "
+        "(docs/guide plus the pages in qa/harness/uat.py EXTRA)",
     )
     parser.add_argument(
         "--publish-figures",

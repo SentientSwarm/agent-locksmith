@@ -36,18 +36,43 @@ echo '{"access_token": "field-secret-5678"}'
 """
 
 
+SERVICE = """# GitHub
+
+<!-- uat:step token -->
+```sh
+echo token
+```
+
+```sh
+echo documentation only
+```
+"""
+
+
 @pytest.fixture
-def guide(tmp_path):
-    root = tmp_path / "guide"
-    root.mkdir()
-    (root / "page.md").write_text(PAGE)
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    (root / "docs" / "guide").mkdir(parents=True)
+    (root / "docs" / "guide" / "page.md").write_text(PAGE)
     return root
 
 
-def ran(guide, *steps):
-    return SimpleNamespace(
-        page=load(guide / "page.md"), ran=list(steps), substitutions=[]
-    )
+@pytest.fixture
+def guide(repo):
+    return repo / "docs" / "guide"
+
+
+def write(repo, rel, text):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def ran(page, *steps):
+    if page.is_dir():  # the guide directory: its page.md
+        page = page / "page.md"
+    return SimpleNamespace(page=load(page), ran=list(steps), substitutions=[])
 
 
 def shots(out, *names):
@@ -57,22 +82,123 @@ def shots(out, *names):
         path.write_text(f"<svg>{name}</svg>")
 
 
-def test_finish_reports_unrun_steps_and_missing_figures(tmp_path, guide):
+def test_finish_reports_unrun_steps_and_missing_figures(tmp_path, repo, guide):
     out = tmp_path / "out"
     shots(out, "one")
-    errors = uat.finish([ran(guide, "one")], out, None, guide)
+    errors = uat.finish([ran(guide, "one")], out, None, repo)
     assert errors == [
-        "page.md: step two never ran",
-        "page.md: figure img/page/two.svg not produced by this run",
+        "docs/guide/page.md: step two never ran",
+        "docs/guide/page.md: figure img/page/two.svg not produced by this run",
     ]
     assert (out / "guide" / "NOT-EXECUTED.md").exists()
-    assert "](../shots/page/one.svg)" in (out / "guide" / "page.md").read_text()
+    rendered = out / "guide" / "docs" / "guide" / "page.md"
+    assert "](../../../shots/page/one.svg)" in rendered.read_text()
+    assert (rendered.parent / "../../../shots/page/one.svg").resolve().is_file()
 
 
-def test_filtered_run_skips_completeness(tmp_path, guide):
+def test_filtered_run_skips_completeness(tmp_path, repo, guide):
     out = tmp_path / "out"
     out.mkdir()
-    assert uat.finish([ran(guide)], out, "test_x", guide) == []
+    assert uat.finish([ran(guide)], out, "test_x", repo) == []
+
+
+def test_unrun_step_on_a_listed_services_page_fails_the_close(tmp_path, repo, guide):
+    out = tmp_path / "out"
+    shots(out, "one", "two")
+    page = write(repo, "docs/services/github.md", SERVICE)
+    errors = uat.finish([ran(guide, "one", "two")], out, None, repo)
+    assert errors == ["docs/services/github.md: step token never ran"]
+    (at,) = load(page).unmarked  # the documentation-only block
+    note = (out / "guide" / "NOT-EXECUTED.md").read_text()
+    assert f"- docs/services/github.md: line {at}\n" in note
+    assert (out / "guide" / "docs" / "services" / "github.md").read_text() == SERVICE
+
+
+def test_a_listed_page_whose_steps_ran_closes_without_figures(tmp_path, repo, guide):
+    out = tmp_path / "out"
+    shots(out, "one", "two")
+    page = write(repo, "docs/services/github.md", SERVICE)
+    assert (
+        uat.finish([ran(guide, "one", "two"), ran(page, "token")], out, None, repo)
+        == []
+    )
+
+
+def test_unlisted_page_under_docs_is_ignored(tmp_path, repo, guide):
+    out = tmp_path / "out"
+    shots(out, "one", "two")
+    write(repo, "docs/services/README.md", SERVICE)
+    write(repo, "docs/operator/other.md", SERVICE)
+    assert uat.finish([ran(guide, "one", "two")], out, None, repo) == []
+    assert not (out / "guide" / "docs" / "services").exists()
+    assert "other.md" not in (out / "guide" / "NOT-EXECUTED.md").read_text()
+
+
+def test_skills_are_told_apart_by_path_not_name(tmp_path, repo, guide):
+    out = tmp_path / "out"
+    shots(out, "one", "two")
+    github = write(repo, "skills/locksmith-github/SKILL.md", SERVICE)
+    write(repo, "skills/locksmith-slack/SKILL.md", SERVICE)
+    errors = uat.finish(
+        [ran(guide, "one", "two"), ran(github, "token")], out, None, repo
+    )
+    assert errors == ["skills/locksmith-slack/SKILL.md: step token never ran"]
+    assert load(github).slug == "locksmith-github"
+
+
+def test_figures_outside_the_guide_are_neither_required_nor_rewritten(
+    tmp_path, repo, guide
+):
+    out = tmp_path / "out"
+    shots(out, "one", "two")
+    text = SERVICE + "\n![Shot](img/github/token.svg)\n"
+    page = write(repo, "docs/services/github.md", text)
+    assert (
+        uat.finish([ran(guide, "one", "two"), ran(page, "token")], out, None, repo)
+        == []
+    )
+    assert (out / "guide" / "docs" / "services" / "github.md").read_text() == text
+
+
+def test_executable_pages_are_the_guide_then_the_listed_pages(repo):
+    write(repo, "docs/agents/quickstart.md", SERVICE)
+    write(repo, "docs/agents/other.md", SERVICE)
+    rel = [p.relative_to(repo).as_posix() for p in uat.pages(repo)]
+    assert rel == ["docs/guide/page.md", "docs/agents/quickstart.md"]
+    assert "docs/services/github.md" in uat.EXTRA
+    assert "skills/locksmith-linear/SKILL.md" in uat.EXTRA
+
+
+def test_page_slugs_keep_guide_stems_and_separate_the_rest(tmp_path):
+    slugs = {
+        rel: load(write(tmp_path, rel, SERVICE)).slug
+        for rel in [
+            "docs/guide/01-install.md",
+            "docs/services/github.md",
+            "docs/agents/quickstart.md",
+            "skills/locksmith-github/SKILL.md",
+        ]
+    }
+    assert slugs == {
+        "docs/guide/01-install.md": "01-install",
+        "docs/services/github.md": "services-github",
+        "docs/agents/quickstart.md": "agents-quickstart",
+        "skills/locksmith-github/SKILL.md": "locksmith-github",
+    }
+
+
+def test_publish_writes_only_guide_figures(tmp_path, repo, guide):
+    write(
+        repo, "docs/services/github.md", SERVICE + "\n![Shot](img/github/token.svg)\n"
+    )
+    out = tmp_path / "out"
+    shots(out, "one", "two")
+    uat.publish(out, guide)
+    assert not (repo / "docs" / "services" / "img").exists()
+    assert sorted(p.name for p in (guide / "img").rglob("*.svg")) == [
+        "one.svg",
+        "two.svg",
+    ]
 
 
 def test_publish_leaves_figures_alone_when_any_is_missing(tmp_path, guide):

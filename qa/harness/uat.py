@@ -1,13 +1,17 @@
-"""Close a UAT run: check the guide against what ran, render it, publish figures.
+"""Close a UAT run: check the executable pages against what ran, render them, publish figures.
 
-A run fails when a page references a figure the run did not produce, or when
-a marked step on a page was never executed. The bundle gets `guide/`: every
-page with its images pointing at this run's `shots/`, so the proof reads as
-the guide as executed.
+The executable pages are every `docs/guide/*.md` plus the pages in `EXTRA`
+(service setup pages, the agent quickstart and the service skills). A run
+fails when a marked step on any of them was never executed, or when a guide
+page references a figure the run did not produce. Figures are optional
+outside `docs/guide`. The bundle gets `guide/`: every page under its
+repo-relative path, guide images pointing at this run's `shots/`, so the proof
+reads as the pages as executed, plus `NOT-EXECUTED.md`.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 from pathlib import Path
@@ -15,7 +19,25 @@ from pathlib import Path
 from .guide import load
 from .journey import Journey
 
-GUIDE = Path(__file__).resolve().parents[2] / "docs" / "guide"
+REPO = Path(__file__).resolve().parents[2]
+GUIDE = REPO / "docs" / "guide"
+# Executable pages outside docs/guide (spec C11). A listed page that does not
+# exist yet is skipped; once it lands, its marked steps must run.
+EXTRA = (
+    "docs/services/github.md",
+    "docs/services/slack.md",
+    "docs/services/linear.md",
+    "docs/agents/quickstart.md",
+    "skills/locksmith-github/SKILL.md",
+    "skills/locksmith-slack/SKILL.md",
+    "skills/locksmith-linear/SKILL.md",
+)
+
+
+def pages(root: Path = REPO) -> list[Path]:
+    """The executable pages under `root`: docs/guide/*.md, then EXTRA that exist."""
+    guide = sorted((root / "docs" / "guide").glob("*.md"))
+    return guide + [root / rel for rel in EXTRA if (root / rel).is_file()]
 
 
 def port_open(port: str | int) -> bool:
@@ -37,26 +59,48 @@ def daemon_ready(j: Journey, *ports: str) -> bool:
 
 
 def finish(
-    journeys: list[Journey], out: Path, keyword: str | None, guide: Path = GUIDE
+    journeys: list[Journey], out: Path, keyword: str | None, root: Path = REPO
 ) -> list[str]:
     errors: list[str] = []
-    ran = {j.page.stem: set(j.ran) for j in journeys}
+    ran: dict[Path, set[str]] = {}
+    for j in journeys:
+        ran.setdefault(j.page.path.resolve(), set()).update(j.ran)
+    guide = (root / "docs" / "guide").resolve()
     documentation_only: dict[str, list[int]] = {}
     (out / "guide").mkdir(exist_ok=True)
-    for path in sorted(guide.glob("*.md")):
+    for path in pages(root):
         page = load(path)
-        documentation_only[path.name] = page.unmarked
+        rel = path.relative_to(root).as_posix()
+        in_guide = path.resolve().parent == guide
+        documentation_only[rel] = page.unmarked
         if not keyword:
-            missing_steps = sorted(set(page.steps) - ran.get(page.stem, set()))
-            errors += [f"{path.name}: step {s} never ran" for s in missing_steps]
-            for fig in page.figures:
-                if not (out / "shots" / fig.removeprefix("img/")).exists():
-                    errors.append(f"{path.name}: figure {fig} not produced by this run")
-        text = path.read_text().replace("](img/", "](../shots/")
-        (out / "guide" / path.name).write_text(text)
-    subs = {f"{j.page.path.name}: {note}" for j in journeys for note in j.substitutions}
+            missing_steps = sorted(set(page.steps) - ran.get(path.resolve(), set()))
+            errors += [f"{rel}: step {s} never ran" for s in missing_steps]
+            if in_guide:
+                for fig in page.figures:
+                    if not (out / "shots" / fig.removeprefix("img/")).exists():
+                        errors.append(f"{rel}: figure {fig} not produced by this run")
+        dest = out / "guide" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        text = path.read_text()
+        if in_guide:
+            shots = Path(os.path.relpath(out / "shots", dest.parent)).as_posix()
+            text = text.replace("](img/", f"]({shots}/")
+        dest.write_text(text)
+    subs = {
+        f"{_rel(j.page.path, root)}: {note}"
+        for j in journeys
+        for note in j.substitutions
+    }
     _write_manifest_note(out, documentation_only, sorted(subs))
     return errors
+
+
+def _rel(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.name
 
 
 def _write_manifest_note(
@@ -79,8 +123,9 @@ def _write_manifest_note(
 def publish(out: Path, guide: Path = GUIDE) -> None:
     """Replace `guide`/img with exactly the figures the guide references.
 
-    Call only after a complete run passed its gate and the redaction scan.
-    Every source figure is checked before anything is removed.
+    Only docs/guide pages publish figures; other executable pages have none
+    to publish. Call only after a complete run passed its gate and the
+    redaction scan. Every source figure is checked before anything is removed.
     """
     img = guide / "img"
     referenced = {

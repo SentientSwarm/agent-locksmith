@@ -229,7 +229,7 @@ class Journey:
         return self._browser
 
     def browser_shot(self, name: str) -> None:
-        self.browser().shot(self.bundle.root / "shots" / self.page.stem / f"{name}.png")
+        self.browser().shot(self.bundle.root / "shots" / self.page.slug / f"{name}.png")
 
     def close(self) -> None:
         for name in list(self.procs):
@@ -314,9 +314,9 @@ class Journey:
         )
 
     def _terminal(self, name: str, code: str, out: str) -> None:
-        path = self.bundle.root / "shots" / self.page.stem / f"{name}.svg"
+        path = self.bundle.root / "shots" / self.page.slug / f"{name}.svg"
         figure.terminal(
-            path, f"{self.page.stem}: {name}", self._display(code), self._display(out)
+            path, f"{self.page.slug}: {name}", self._display(code), self._display(out)
         )
 
     def _tail(self, text: str) -> str:

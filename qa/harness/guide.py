@@ -42,6 +42,20 @@ class Page:
     def stem(self) -> str:
         return self.path.stem
 
+    @property
+    def slug(self) -> str:
+        """The page's directory under the bundle's shots/: unique per executable page.
+
+        A guide page keeps its stem (its figures are `img/<stem>/...`); a skill
+        is named by its directory, and any other page by directory and stem.
+        """
+        parent = self.path.parent.name
+        if parent == "guide":
+            return self.stem
+        if self.path.name == "SKILL.md":
+            return parent
+        return f"{parent}-{self.stem}"
+
     def step(self, name: str) -> Step:
         try:
             return self.steps[name]
