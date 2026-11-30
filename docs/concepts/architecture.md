@@ -359,9 +359,12 @@ Who owns what:
 
 No new process, listener or network connection is involved. The fence sees
 only method and path, so it can't tell GraphQL reads from writes (all
-`POST /graphql`), and deny rules must end in `**` where the upstream accepts `/`
-inside a parameter. See [ADR-0006](../adr/0006-route-request-policy.md) for the
-contract, its limits and the alternatives considered.
+`POST /graphql`) or see a body or query parameter that overrides the method
+(`_method` on a `POST`). A deny fence holds only against the paths it names,
+so it must name every upstream alias for a resource, and deny rules must end
+in `**` where the upstream accepts `/` inside a parameter. See
+[ADR-0006](../adr/0006-route-request-policy.md) for the contract, its limits
+and the alternatives considered.
 
 ## Slack workspace credential ingestion (AGENT-340)
 

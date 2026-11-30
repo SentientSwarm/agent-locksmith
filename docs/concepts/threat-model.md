@@ -72,7 +72,7 @@ The mitigations matrix in §4 is the load-bearing artifact: every claim "M5 hard
 
 **Mitigation (M2):** per-agent allowlist + denylist constrain blast radius to that agent's contracted tools. M3 audit logs every proxy request with the agent_public_id, making detection feasible. M2.4 schema gate ensured the per-agent identity is structurally enforced at the data layer.
 
-**Residual risk:** within an agent's allowlist, the token is fully empowered. Operators must scope agents narrowly. Where a route's credential can do more than its agents need, a route request policy ([ADR-0006](../adr/0006-route-request-policy.md)) limits the token to the allowed method and path pairs on that route.
+**Residual risk:** within an agent's allowlist, the token is fully empowered. Operators must scope agents narrowly. Where a route's credential can do more than its agents need, a route request policy ([ADR-0006](../adr/0006-route-request-policy.md)) limits the token to the allowed method and path pairs on that route. It sees only method and path, so it can't separate GraphQL reads from writes or see a body or query parameter that overrides the method.
 
 ### T6 — Configuration tampering
 
@@ -117,7 +117,7 @@ Attached debugger, cold-boot RAM extraction. Out of scope.
 | T3 — memory scrape at shutdown | Medium | `/proc/$pid/mem` dumps | `secrecy::SecretString` zeroize + `MemoryDenyWriteExecute` | M5/T5.1 + T5.2 | `dist/systemd/locksmith.service.template` |
 | T4 — token brute-force | Low | Network listener | argon2id (Q-13 params) + decoy-on-miss + (future T2.11 rate limit) | M2 | `tests/auth_v2_*` |
 | T5 — lateral movement via stolen agent token | Medium | Network listener | Per-agent allowlist + audit | M2 + M3 | `tests/audit_proxy_test.rs` |
-| T5 — stolen agent token on a route with a broad credential | Medium | `/api/{route}/...` | Route request policy: only allowed method + canonical path pairs reach the upstream, deny wins, encoded paths and method-override headers refused, 403 `request_not_allowed` + audit before any credential is injected. Path-only: can't fence GraphQL (`POST /graphql`) or body method overrides, and a deny fence must name every upstream path alias (GitHub `/repositories/<id>`); allow lists fail closed | AGENT-412, [ADR-0006](../adr/0006-route-request-policy.md) | `tests/route_request_policy_proxy_test.rs` + `qa/smoke/test_agt_request_policy.py` |
+| T5 — stolen agent token on a route with a broad credential | Medium | `/api/{route}/...` | Route request policy: only allowed method + canonical path pairs reach the upstream, deny wins, encoded paths and method-override headers refused, 403 `request_not_allowed` + audit before any credential is injected. Path-only: can't fence GraphQL (`POST /graphql`) or a body or query method override (`_method`), and a deny fence must name every upstream path alias (GitHub `/repositories/<id>`); an alias or case variant that no allow pattern matches is refused | AGENT-412, [ADR-0006](../adr/0006-route-request-policy.md) | `tests/route_request_policy_proxy_test.rs` + `qa/smoke/test_agt_request_policy.py` |
 | T6 — config tampering | Medium | `/etc/locksmith/` | `ProtectSystem=strict` + validate-at-startup (no hot reload) | M5/T5.2 + M2 | systemd template + `tests/config_*` |
 | T7 — running-process memory | Critical | locksmith uid | **Out of scope** | — | — |
 | T8 — kernel exploit / root | Critical | Host root | **Out of scope** | — | — |

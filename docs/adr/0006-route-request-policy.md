@@ -68,7 +68,7 @@ Locksmith never guesses how an upstream decodes a path, so an encoded alias
 activation and binding-presence checks and before the binding method policy;
 both must allow (`src/proxy/policy.rs:13`, called from
 `src/proxy/admission.rs:60`). Both run before the rate limit
-(`src/proxy.rs:532`), before any credential is resolved or injected and before
+(`src/proxy.rs:535`), before any credential is resolved or injected and before
 anything is sent upstream, so a refused request costs no rate-limit budget. A
 refusal is 403 `request_not_allowed`, a `security` audit row with event
 `request_policy_denied` and `details.reason` (`denied_by_rule`, `not_allowed`,
@@ -131,10 +131,12 @@ The fence sees only the method and the path. Four costs follow:
   serves one resource under two paths (GitHub's `/repositories/<id>/...`
   beside `/repos/<owner>/<repo>/...`) or matches paths case-insensitively can
   be reached around a deny rule that names one form, so a fence must deny
-  every alias. A body field that overrides the method (`_method` in a
-  form-encoded `POST`) is invisible, like GraphQL. Override headers are
+  every alias. A body or query parameter that overrides the method
+  (`_method` on a `POST`) is invisible, like GraphQL. Override headers are
   compared case-insensitively with `_` read as `-`, as CGI-style servers fold
-  them. Allow lists fail closed against all of these.
+  them. An alias or case variant that no allow pattern matches is refused; a
+  body or query method override passes wherever the allow list permits
+  `POST`.
 - **Deny patterns end in `**` wherever the upstream accepts `/` inside a
   parameter.** A mid-path `*` matches one segment, so a deny rule like
   `PUT /repos/*/*/branches/*/protection` misses a branch named `feature/x`.
