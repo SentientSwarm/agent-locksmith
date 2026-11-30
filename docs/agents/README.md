@@ -4,6 +4,8 @@ For **agent developers** wiring an agent (Hermes, OpenClaw or your own) into
 a Locksmith deployment. An agent needs only its Locksmith token and the
 Locksmith URL.
 
+- [Quickstart](quickstart.md): start here. Fetch your skill and routes,
+  make a first call, read a refusal and install the skills.
 - [HTTP services](http-services.md): build authorized service calls from
   discovery.
 - [Native MCP](native-mcp.md): authenticated 2025-11-25 sessions with finite
