@@ -65,7 +65,7 @@ A site configuration repository can automate this, for example with a `register-
 Most agent frameworks read the LLM key from an env var. Wrap the locksmith proxy URL with the per-agent bearer:
 
 ```bash
-# hermes-site/launch-hermes.sh — example
+# launch-agent.sh — example
 export LOCKSMITH_TOKEN="$(cat ~/.hermes/locksmith.token)"
 # hermes.config.yaml then expands ${LOCKSMITH_TOKEN} into each tool's api_key.
 ```
