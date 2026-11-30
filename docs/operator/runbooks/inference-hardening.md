@@ -1,8 +1,8 @@
 # M1 — Inference-Ready Hardening Runbook
 
-**Audience:** operators upgrading from M0 to M1, and engineers verifying the M1 acceptance contract before merging to `develop`.
+**Audience:** operators running Locksmith who want to check its health endpoints, streaming passthrough and shutdown drain.
 
-**Covers:** verification procedures for T1.1–T1.13, the M0 → M1 config migration, the new `/livez` / `/readyz` / `/version` endpoints, and the SIGTERM drain behavior.
+**Covers:** verification procedures for T1.1–T1.13, the `cloud:` to `egress:` config change, the `/livez` / `/readyz` / `/version` endpoints, and the SIGTERM drain behavior.
 
 ---
 

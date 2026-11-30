@@ -114,7 +114,7 @@ consumed after that snapshot. Use this existing-command quarantine sequence:
    grant. Keep ingress closed until each intended selected account is verified.
 
 All commands above need your recovery `--socket` and operator authentication as in
-[getting started](../getting-started.md). This procedure uses current CLI/admin
+[getting started](../development/getting-started.md). This procedure uses current CLI/admin
 entrypoints; it is not an automatic restore command. Isolate outbound networking
 as well if other configured sources can contact external services. No local
 check establishes that a real provider has accepted a restored token.

@@ -5,7 +5,7 @@ agent's explicit account selection. Creating a catalog entry alone grants no
 account access. Start with a disposable instance before upgrading a deployment.
 
 For a customer native MCP service, follow the [complete operator-to-agent
-journey](operator/customer-mcp-journey.md): import and promote a definition,
+journey](../operator/customer-mcp-journey.md): import and promote a definition,
 select an account, review and grant finite tools, then hand an ordinary agent
 a semantic task. The HTTP development walkthrough below remains separate.
 
@@ -24,11 +24,11 @@ cargo test --test explicit_binding_smoke_test -- --nocapture
 The saved SM01–SM05 test starts actual debug `locksmithd` and `locksmith`
 processes with temporary configuration, database, operator credentials and
 loopback listeners. It supplies a synthetic receiving API, executes the marked
-command examples below and in the [migration guide](concepts/migrating-account-bindings.md),
+command examples below and in the [migration guide](../concepts/migrating-account-bindings.md),
 checks X/X/Y accounts and zero-dispatch failures, stops/restarts the process for
 migration and removes fixture state. No provider account, installed service,
 `op` login or owner database is used. Failure exits nonzero. See the
-[cutover smoke contract](development/explicit-account-bindings-smoke.md)
+[cutover smoke contract](explicit-account-bindings-smoke.md)
 for counters, prerequisites and limits. A live provider deployment needs its own
 receiving-account verification.
 
@@ -135,7 +135,7 @@ Create a tool pointing to your local API. Export `UPSTREAM_URL` first:
 Use an absolute HTTP(S) base URL without userinfo, query or fragment. Localhost,
 IP addresses and normal path prefixes are supported. Invalid destinations are
 rejected before saving; existing grants and selections remain unchanged. See the
-[operator onboarding recipe](operator/connector-onboarding.md) for validation,
+[operator onboarding recipe](../operator/connector-onboarding.md) for validation,
 inspection and the account/grant handoff.
 
 <!-- smoke:catalog -->
@@ -205,9 +205,9 @@ Changing the catalog template does not repoint existing selections.
 
 Reads show references and timestamps. Agent registration and bootstrap output
 are intentional one-time credential deliveries; keep those private. See
-[account troubleshooting](operator/account-binding-troubleshooting.md),
-[explicit selections](concepts/per-agent-credentials.md) and the
-[explicit account binding notes](changes/explicit-account-bindings.md).
+[account troubleshooting](../operator/account-binding-troubleshooting.md),
+[explicit selections](../concepts/per-agent-credentials.md) and the
+[explicit account binding notes](../changes/explicit-account-bindings.md).
 
 ## Configure your own HTTP service
 
@@ -273,8 +273,8 @@ again. Disable/re-enable preserves choices. `tool delete` disables seeded entrie
 and hard-deletes operator-created entries. Removing a grant or account, or
 revoking the agent, denies the next admission; requests already admitted can
 finish. No active-stream cancellation is promised. See
-[HTTP grant changes](changes/explicit-http-grants.md) and
-[denial repair](operator/account-binding-troubleshooting.md).
+[HTTP grant changes](../changes/explicit-http-grants.md) and
+[denial repair](../operator/account-binding-troubleshooting.md).
 
 ## Stop and clean up
 
@@ -283,5 +283,5 @@ wait for exit before deleting its private directory. Stop the separate reference
 API with Control-C too. Keep actual deployment
 state and sealing keys under their normal backup policy. Use SQLite `.backup`
 for databases with WAL; copying only `.db` can omit committed state. For an
-existing installation follow the [reviewed migration](concepts/migrating-account-bindings.md)
+existing installation follow the [reviewed migration](../concepts/migrating-account-bindings.md)
 and verify account attribution before reopening traffic.

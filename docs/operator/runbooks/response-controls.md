@@ -1,6 +1,6 @@
 # M7 — Response Controls Runbook
 
-**Audience:** operators bounding the response surface of LLM and tool upstreams, and engineers verifying the M7 acceptance contract before merging to `develop`.
+**Audience:** operators bounding the response surface of LLM and tool upstreams.
 
 **Covers:** per-tool `max_size_bytes`, `content_type_allowlist`, `redaction_patterns`. Streaming preservation (R-N6 first-byte ≤100ms). Composition with D-18 (LlamaFirewall and similar in-process scanners).
 

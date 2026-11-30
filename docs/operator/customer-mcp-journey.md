@@ -2,7 +2,7 @@
 
 This guide connects customer definition authoring to one useful, deliberately
 granted task. Use an already installed CLI/daemon in a disposable deployment and
-a customer HTTPS MCP service you control. See [operator setup](../getting-started.md)
+a customer HTTPS MCP service you control. See [operator setup](../development/getting-started.md)
 for authentication, daemon configuration and independent sealing-key custody.
 The local controlled OAuth example uses a trusted TLS twin; it does not establish
 hosted Linear, Slack or Context7 compatibility.

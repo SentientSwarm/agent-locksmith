@@ -948,7 +948,7 @@ locksmith oauth status codex
 
 ## See also
 
-- [getting-started.md](../getting-started.md) — first-contact recipe.
+- [getting-started.md](../development/getting-started.md) — first-contact recipe.
 - [architecture.md](../concepts/architecture.md) — what the daemon does on each
   request.
 - [`agents/`](../agents/) — wiring agents (hermes,
@@ -984,7 +984,7 @@ a missing or locked database, to read before retrying. No operator token is used
 `LOCKSMITH_CREDENTIAL_SEALING_KEY` set to the new key. See
 [sealed-state recovery](../operator/sealed-state-recovery.md).
 
-For a runnable local setup see [getting started](../getting-started.md). Execute
+For a runnable local setup see [getting started](../development/getting-started.md). Execute
 the [saved cutover smoke](../development/explicit-account-bindings-smoke.md)
 to verify daemon/CLI setup, selection, clear/repair and offline migration.
 

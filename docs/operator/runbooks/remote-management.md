@@ -1,6 +1,6 @@
 # M4 — Remote Management Runbook
 
-**Audience:** operators enabling remote admin access to a Locksmith deployment, and engineers verifying the M4 acceptance contract before merging to `develop`.
+**Audience:** operators enabling remote admin access to a Locksmith deployment.
 
 **Covers:** the admin HTTPS listener (C-3, SPEC §4.2.5), TLS cert/key provisioning, CLI usage with `--admin-url` / `LOCKSMITH_ADMIN_URL`, and the listener-shape carve-out for cert rotation.
 

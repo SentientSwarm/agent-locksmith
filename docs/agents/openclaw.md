@@ -6,7 +6,7 @@ and OpenAI SDKs. **No openclaw code changes required.**
 
 ## Prerequisites
 
-- A running Locksmith daemon that the openclaw host can reach (see [getting started](../getting-started.md) or [edge packaging](../operator/edge-packaging.md)).
+- A running Locksmith daemon that the openclaw host can reach (see [getting started](../development/getting-started.md) or [edge packaging](../operator/edge-packaging.md)).
 - Operator has registered an agent for openclaw via `locksmith agent register --name openclaw-host1 --allowlist anthropic,openai,...` and selected an account for each registration (see [connector onboarding](../operator/connector-onboarding.md)).
 - Bearer token from the agent registration installed on the openclaw host.
 
@@ -91,7 +91,7 @@ an older deployment path that bundles its own pipelock + provider auth.
 
 To migrate:
 
-1. Install and start Locksmith (see [getting started](../getting-started.md)).
+1. Install and start Locksmith (see [getting started](../development/getting-started.md)).
 2. Move provider API keys from openclaw-hardened's `.env` into
    Locksmith's custody (sealed `stored_*` values, `op://` references or
    the daemon's environment).
@@ -146,7 +146,7 @@ see [`docs/concepts/oauth-flow.md`](../concepts/oauth-flow.md).
 
 ## See also
 
-- [`../getting-started.md`](../getting-started.md) and [`../operator/edge-packaging.md`](../operator/edge-packaging.md) — deploy walkthroughs.
+- [`../development/getting-started.md`](../development/getting-started.md) and [`../operator/edge-packaging.md`](../operator/edge-packaging.md) — deploy walkthroughs.
 - [`../operator/connector-onboarding.md`](../operator/connector-onboarding.md) — agent registration, grants and account selection.
 - [`agent-locksmith/docs/concepts/agent-identity-and-acl.md`](../concepts/agent-identity-and-acl.md) — per-agent bearer semantics.
 - [`agent-locksmith/docs/concepts/oauth-flow.md`](../concepts/oauth-flow.md) — end-to-end OAuth flow (bootstrap, refresh, codex header injection).

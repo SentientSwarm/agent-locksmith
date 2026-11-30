@@ -280,7 +280,7 @@ locksmith audit query --tool codex --since-ms ... --format json \
 
 ## Binding setup
 
-For local setup (also see [getting started](../getting-started.md)):
+For local setup (also see [getting started](../development/getting-started.md)):
 
 1. Generate the new upstream credentials. (For OAuth: each agent
    owner runs the provider's auth flow under their own account.)

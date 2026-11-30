@@ -64,7 +64,7 @@ def test_mint_returns_token_once_and_list_omits_it(t1, enrolled):
 def test_self_registration_consumes_token_and_constrains_acl(t1, enrolled):
     """A bootstrap token enrols an agent whose ACL is the token's allowlist
     (docs/reference/cli-reference.md#bootstrap--bootstrap-token-management-operator; docs/archive/v2/SPEC.md:2773); `locksmith status` shows that agent with
-    its own bearer (docs/reference/cli-reference.md#self-service-agent-token-required, docs/getting-started.md#register-explicitly-select-then-call)."""
+    its own bearer (docs/reference/cli-reference.md#self-service-agent-token-required, docs/development/getting-started.md#register-explicitly-select-then-call)."""
     reg = enrolled["reg"]
     assert reg.status == 200, reg.text
     assert reg.json["allowlist"] == ["accounts"]

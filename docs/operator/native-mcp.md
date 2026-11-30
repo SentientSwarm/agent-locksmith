@@ -16,7 +16,7 @@ status does not attest provider or per-account credential readiness.
 ## Before setup
 
 Build both binaries with `cargo build --locked --bins`. Use the
-[getting started guide](../getting-started.md) for operator bootstrap, a private
+[getting started guide](../development/getting-started.md) for operator bootstrap, a private
 admin socket, database and daemon setup. Native access requires that database
 and an actual registered agent identity.
 

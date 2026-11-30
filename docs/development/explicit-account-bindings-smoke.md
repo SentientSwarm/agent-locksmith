@@ -61,7 +61,7 @@ preview/apply, reference API and customer-service setup/grant/call. CLI help che
 Markdown link validation is a separate delivery check; external URLs and actual
 provider instructions are not live-tested by this target.
 
-See [setup](../getting-started.md),
+See [setup](getting-started.md),
 [credential concepts](../concepts/per-agent-credentials.md),
 [migration](../concepts/migrating-account-bindings.md),
 [CLI](../reference/cli-reference.md),

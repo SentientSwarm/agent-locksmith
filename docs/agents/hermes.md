@@ -10,7 +10,7 @@ This is the ship-critical agent integration recipe.
 ## Prerequisites
 
 - A running Locksmith daemon that the hermes host can reach (see
-  [getting started](../getting-started.md) for a first instance, or
+  [getting started](../development/getting-started.md) for a first instance, or
   [edge packaging](../operator/edge-packaging.md) for an Incus deployment).
 - An agent registered in locksmith with `anthropic` (and any other
   providers hermes will call) in its allowlist:
@@ -401,6 +401,6 @@ profiles).
   sees on the wire.
 - [`../concepts/agent-identity-and-acl.md`](../concepts/agent-identity-and-acl.md)
   — bearer + ACL semantics.
-- [`../getting-started.md`](../getting-started.md) and
+- [`../development/getting-started.md`](../development/getting-started.md) and
   [`../operator/edge-packaging.md`](../operator/edge-packaging.md)
   — operator-side deploy.

@@ -1,6 +1,6 @@
 # M5 — Keys-at-Rest Hardening Runbook
 
-**Audience:** operators deploying Locksmith with sealed credentials, and engineers verifying the M5 acceptance contract before merging to `develop`.
+**Audience:** operators deploying Locksmith with sealed credentials.
 
 **Covers:** the typed `SecretRef` enum, the `SecretBackend` trait + `EnvBackend` + `FileSealedBackend`, the systemd unit template, the worked sealed-secrets example, and the threat-model boundary that justifies all of the above.
 

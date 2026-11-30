@@ -18,7 +18,7 @@ Bounded local promotion is supported; the provider limits above remain.
 
 ## Prepare and import
 
-Use the existing [operator setup](../getting-started.md) and authenticated
+Use the existing [operator setup](../development/getting-started.md) and authenticated
 admin UDS or HTTPS connection. Build both binaries with `cargo build --locked
 --bins`, put `target/debug` on your PATH, and set `LOCKSMITH_SOCKET` and
 `LOCKSMITH_OP_TOKEN` for your disposable daemon. HTTPS instead uses

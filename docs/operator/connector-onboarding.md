@@ -8,9 +8,9 @@ the agent runtime.
 
 ## Prepare the service and caller
 
-Use [getting started](../getting-started.md) for a disposable daemon, operator
+Use [getting started](../development/getting-started.md) for a disposable daemon, operator
 credential and the shipped reference account API. Its
-[customer service example](../getting-started.md#configure-your-own-http-service)
+[customer service example](../development/getting-started.md#configure-your-own-http-service)
 uses the same workflow with an independent `GET /v2/jobs` service and custom
 `x-customer-key` authentication. Supply an API you control for that example;
 the reference API does not implement the customer endpoint.
@@ -44,7 +44,7 @@ any entry or seed version changes. Equal/older catalog versions still skip
 application. Existing persisted registrations are not rewritten or migrated;
 correct an invalid URL before its next operator update or newer seed apply.
 
-Use the existing [registration and selection commands](../getting-started.md#register-explicitly-select-then-call).
+Use the existing [registration and selection commands](../development/getting-started.md#register-explicitly-select-then-call).
 For a new caller, register the connection before granting its name. For an
 existing caller, inspect its current allowlist before `agent modify --allowlist`:
 that option replaces the entire list. Preserve all intended names. Denylist,

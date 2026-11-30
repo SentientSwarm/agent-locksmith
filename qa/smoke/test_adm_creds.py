@@ -207,7 +207,7 @@ def test_oauth_binding_requires_complete_metadata(t1, bound):
 )
 def test_stored_value_without_sealing_key_is_refused(t1, bound):
     """Stored values are sealed with LOCKSMITH_CREDENTIAL_SEALING_KEY, which must be
-    supplied before startup (docs/getting-started.md#create-an-operator-and-configuration, docs/operator/native-tool-review.md#select-an-account-and-trust);
+    supplied before startup (docs/development/getting-started.md#create-an-operator-and-configuration, docs/operator/native-tool-review.md#select-an-account-and-trust);
     without it nothing is stored or selected."""
     path = f"/admin/operator/agents/{bound['id']}/credentials/accounts/credential"
     r = uds(

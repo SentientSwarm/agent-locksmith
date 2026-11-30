@@ -2,7 +2,7 @@
 
 An operator can configure an ordinary HTTP tool/model, grant a named agent,
 select its account and verify attribution at the receiving service. Start with
-[the runnable local setup](../getting-started.md); it includes a Python reference
+[the runnable local setup](../development/getting-started.md); it includes a Python reference
 API and a separate customer-service configuration example.
 
 ## Authority and lifecycle

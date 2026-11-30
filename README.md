@@ -179,7 +179,7 @@ references; no per-tool YAML required for the 15 default providers.
 
 ### Run (standalone)
 
-Follow [getting started](docs/getting-started.md) for a private config,
+Follow [getting started](docs/development/getting-started.md) for a private config,
 operator bootstrap, real agent registration and explicit selection. An ACL alone
 no longer enables calls. Run the repeatable local cutover smoke:
 
@@ -269,7 +269,7 @@ name exists; per-agent errors are generic.
 
 ## Explicit HTTP grants
 
-Use [the standalone setup](docs/getting-started.md) for a runnable local
+Use [the standalone setup](docs/development/getting-started.md) for a runnable local
 reference API and an ordinary customer HTTP service. New agents start with no
 HTTP grants. Explicitly grant current connections and select accounts; new
 registrations never inherit authority. Existing installations need the

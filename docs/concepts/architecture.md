@@ -317,7 +317,7 @@ The settings are independent.
 
 ## See also
 
-- [`getting-started.md`](../getting-started.md) — first-contact.
+- [`getting-started.md`](../development/getting-started.md) — first-contact.
 - [`cli-reference.md`](../reference/cli-reference.md) — every subcommand.
 - [`operator/edge-packaging.md`](../operator/edge-packaging.md) — systemd
   units in Incus containers, rendered from a private site file.

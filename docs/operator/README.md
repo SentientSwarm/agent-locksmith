@@ -70,9 +70,8 @@ concept, reference and change-note pages.
 ## Runbooks (`runbooks/`)
 
 Each runbook was written when its feature shipped in 2.x. They describe
-how the listener, TLS, sealing and response features work. Ignore their
-notes about merging to `develop` and upgrading from earlier milestones;
-for access to services, follow the [guide](../guide/README.md) and the
+how the listener, TLS, sealing and response features work. For access to
+services, follow the [guide](../guide/README.md) and the
 [CLI reference](../reference/cli-reference.md), which describe finite
 grants and explicit accounts.
 

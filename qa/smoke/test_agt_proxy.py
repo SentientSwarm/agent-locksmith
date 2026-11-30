@@ -278,7 +278,7 @@ def test_disabled_registration_is_404(px):
 
 @case("SMK-AGT-017", area="AGT", kind="corner", covers=[API, "cli.tool.enable"])
 def test_reenable_preserves_grant_and_selection(px):
-    """docs/getting-started.md#configure-your-own-http-service + docs/reference/cli-reference.md#tool--model--infra--catalog-management-operator — disable/re-enable preserves grants
+    """docs/development/getting-started.md#configure-your-own-http-service + docs/reference/cli-reference.md#tool--model--infra--catalog-management-operator — disable/re-enable preserves grants
     and account selections: the same bearer works again with no new grant or binding."""
     t, up, agent = px
     if t.cli("tool", "get", "agt-seeded").json.get("disabled") is not True:

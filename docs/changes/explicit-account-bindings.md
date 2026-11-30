@@ -53,7 +53,7 @@ This executes actual disposable daemon/CLI setup and upgrade commands, X/X/Y,
 clear/broken/repair/revoke/template/noauth checks, stopped-daemon backup and
 migration, actual process restart and cleanup. See the
 [smoke evidence contract](../development/explicit-account-bindings-smoke.md),
-[getting started](../getting-started.md) and
+[getting started](../development/getting-started.md) and
 [troubleshooting](../operator/account-binding-troubleshooting.md).
 
 Local synthetic upstreams establish account isolation, not compatibility with

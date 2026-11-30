@@ -9,11 +9,11 @@ This page is the entry point. Pick the section for what you are doing.
 
 ## Operators
 
-Start with the guide. Each journey is a task done end to end, and the UAT
-runs its commands as written.
-To try Locksmith on a disposable instance first, follow
-[getting started](getting-started.md).
+Start with the quickstart, then the guide. Each journey is a task done end
+to end, and the UAT runs its commands as written.
 
+0. [Quickstart](guide/00-quickstart.md): start Locksmith, connect GitHub
+   and make an agent's first call
 1. [Install and first run](guide/01-install.md)
 2. [Connect an HTTP service](guide/02-http-service.md)
 3. [Keep credentials in Locksmith](guide/03-credential-custody.md)
@@ -24,8 +24,16 @@ To try Locksmith on a disposable instance first, follow
 8. [Day-two operations](guide/08-operate.md)
 9. [Deploy to an Incus edge](guide/09-incus-edge.md)
 10. [Egress, inspection and rate limits](guide/10-egress-inspection-limits.md)
+11. [Restrict a route with a request policy](guide/11-route-request-policy.md)
 
 The [guide index](guide/README.md) lists its conventions and how it is tested.
+
+### Services
+
+[Services](services/README.md) compares the services Locksmith supports out
+of the box and links a setup page for each:
+[GitHub](services/github.md), [Slack](services/slack.md) and
+[Linear](services/linear.md).
 
 ### Deploy
 
@@ -60,7 +68,20 @@ credentials, OAuth, egress and the [threat model](concepts/threat-model.md).
 
 ## Agent developers
 
-An agent needs only its Locksmith token and the Locksmith URL.
+An agent needs only its Locksmith token and the Locksmith URL. Start with
+the [agent quickstart](agents/quickstart.md): fetch your skill and routes,
+make a first call and read a refusal.
+
+The skills tell an agent how to use Locksmith. `GET /skill` returns the
+generic skill, and `GET /skill/<name>` returns one skill by name:
+
+- [`locksmith`](../skills/locksmith/SKILL.md): the generic skill.
+- Service skills:
+  [`locksmith-github`](../skills/locksmith-github/SKILL.md),
+  [`locksmith-slack`](../skills/locksmith-slack/SKILL.md),
+  [`locksmith-linear`](../skills/locksmith-linear/SKILL.md) and
+  [`locksmith-codex`](../skills/locksmith-codex/SKILL.md).
+
 The [agent integration index](agents/README.md) lists every agent page.
 
 - [Wire contract](reference/wire-contract.md): endpoints,
@@ -88,6 +109,8 @@ The [agent integration index](agents/README.md) lists every agent page.
   and its codes.
 - [Architecture](concepts/architecture.md): daemon composition, request flow
   and where state lives.
+- [Glossary](reference/glossary.md): the terms these pages use, and the
+  words they avoid.
 
 ## Change notes
 
@@ -105,6 +128,8 @@ Read these before upgrading an existing installation.
 The repository [README](../README.md) covers building and testing.
 Contributor documentation is in [`development/`](development/):
 
+- [Getting started](development/getting-started.md): a disposable local
+  daemon, the reference API and the cutover smoke's setup
 - [Branching and releases](development/branching.md)
 - [Local review](development/review.md)
 - [Local CI](development/local-ci.md) and the [QA suites](../qa/README.md)
