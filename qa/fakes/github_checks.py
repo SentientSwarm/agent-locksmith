@@ -75,6 +75,7 @@ RECOMMENDED_DENY = [
     "PUT,POST,PATCH,DELETE /repos/*/*/branches/**",
     "* /repos/*/*/rulesets/**",
     "* /orgs/**",
+    "* /organizations/**",
     "PUT,POST,PATCH,DELETE /user/**",
     "* /repositories/**",
     "* /graphql",

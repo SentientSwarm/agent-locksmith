@@ -72,6 +72,7 @@ PROBES = [
     ),
     ("* /repos/*/*/rulesets/**", "POST", f"{REPO_PATH}/rulesets"),
     ("* /orgs/**", "GET", f"/orgs/{gh.OWNER}/members"),
+    ("* /organizations/**", "PATCH", "/organizations/456"),
     ("PUT,POST,PATCH,DELETE /user/**", "POST", "/user/keys"),
     ("* /repositories/**", "PATCH", "/repositories/123"),
     ("* /graphql", "POST", "/graphql"),

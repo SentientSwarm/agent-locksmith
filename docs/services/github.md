@@ -38,7 +38,9 @@ settings (`PATCH /repos/{owner}/{repo}`) and transfers. It refuses hooks,
 deploy keys and collaborators, and Actions, Dependabot and Codespaces
 secrets. It refuses Actions variables, permissions and runners, environments
 and rulesets. It refuses every write under `/branches/`, such as protection
-or a rename. Organization calls and user writes are refused too.
+or a rename. It refuses every call under `/orgs/` and `/organizations/`,
+every call under `/repositories/`, and user writes. It refuses every call to
+`/graphql`.
 
 The list doesn't cover every GitHub setting, such as Pages or topics. Add a
 deny rule for each one you want to keep from agents.
@@ -46,7 +48,7 @@ deny rule for each one you want to keep from agents.
 This is the main route. It widens the most, and the deny list is what fences
 it. Grant it only to agents you trust to write code.
 
-**GraphQL.** The recommended list refuses `POST /graphql`. One GraphQL
+**GraphQL.** The recommended list refuses every call to `/graphql`. One GraphQL
 request can carry any mutation, so a request policy can't fence it by path.
 Agents use the REST API instead, as their skill tells them. The cost: tools
 built on GraphQL, such as `gh pr create`, fail on this route. If an agent
@@ -177,6 +179,7 @@ locksmith tool request-policy "$API_ROUTE" --allow '* /**' \
   --deny 'PUT,POST,PATCH,DELETE /repos/*/*/branches/**' \
   --deny '* /repos/*/*/rulesets/**' \
   --deny '* /orgs/**' \
+  --deny '* /organizations/**' \
   --deny 'PUT,POST,PATCH,DELETE /user/**' \
   --deny '* /repositories/**' \
   --deny '* /graphql' \
@@ -185,8 +188,9 @@ locksmith tool request-policy "$API_ROUTE" --allow '* /**' \
 
 A request passes when it matches no deny rule and its path is canonical.
 Locksmith refuses any `%`-escape, empty, `.` or `..` segment, trailing slash
-and method-override header. `/repositories/<id>` is GitHub's alias for
-`/repos/<owner>/<repo>`, so the list fences it too. The
+and method-override header. GitHub serves aliases by numeric id:
+`/repositories/<id>` for `/repos/<owner>/<repo>`, and `/organizations/<id>`
+for `/orgs/<org>`. The list fences both. The
 [rule reference](../reference/cli-reference.md#route-request-policy) explains
 the syntax.
 
