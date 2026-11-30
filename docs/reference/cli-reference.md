@@ -289,14 +289,18 @@ locksmith model put codex-pool --upstream http://127.0.0.1:43210 \
 
 A route's service tells agents which service skill to read. `/tools` and
 `/models` list it as `service` with the skill's path as `skill`, for example
-`"service": "github", "skill": "/skill/locksmith-github"`.
+`"service": "github", "skill": "/skill/locksmith-github"`. Agents fetch that
+skill from `GET /skill/{name}`. An agent's personalized `/skill` gives each such
+route a `Service guide` line and inlines the skill once. Model routes appear
+there in their own `Model connections` table. See
+[Service guides](skill-reference.md#service-guides).
 
 An HTTP route gets its service in one of two ways:
 
-1. **Explicit.** `--metadata service=<name>` sets it. The name is one of
-   `codex`, `github`, `linear` or `slack`, and it wins over the upstream. Use
-   it for GitHub Enterprise, a broker, or any other host that fronts one of
-   these services.
+1. **Explicit.** `--metadata service=<name>` sets `metadata.service`. The
+   name is one of `codex`, `github`, `linear` or `slack`, and it wins over the
+   upstream. Use it for GitHub Enterprise, a broker, or any other host that
+   fronts one of these services.
 2. **Inferred.** Without it, Locksmith reads the upstream host: `api.github.com`
    is `github`, `slack.com` and `files.slack.com` are `slack`, and
    `api.linear.app` is `linear`. The host must match exactly

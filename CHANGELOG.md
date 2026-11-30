@@ -85,6 +85,12 @@ forward. Read Upgrading, below, before you install it.
 
 ### Fixed
 
+- An agent granted only the seeded `codex` model now gets the Codex guidance
+  in its personalized `/skill` (AGENT-414, AGENT-426). Before, `/skill`
+  matched the route name `codex` and left model routes out, so the seeded
+  model got none. The service now comes from the route's `metadata.service`,
+  upstream host or Codex profile, the same rule the proxy uses.
+
 - Native MCP works under the shipped systemd units (AGENT-367). The
   destination check reads local addresses over netlink, which
   `RestrictAddressFamilies` blocked, so observe and every native call failed
@@ -808,6 +814,33 @@ forward. Read Upgrading, below, before you install it.
   lines now show the actually bound address, so a configured port 0 is usable.
 
 ### Added
+
+- Agent skills ship with Locksmith (AGENT-414). The repository's `skills/`
+  directory holds the generic `locksmith` skill and service skills for
+  Codex, GitHub, Linear and Slack, in the
+  [Agent Skills](https://agentskills.io/specification) format. The daemon
+  embeds them. `GET /skill/{name}` serves one by name, with no bearer and
+  the same bytes for every caller, so an agent can install it
+  ([fetch and install a skill](docs/reference/skill-reference.md#fetch-and-install-a-skill)).
+- Personalized `/skill` inlines the service skill of each service the agent
+  can use, once, under `## Service guide: <Service>`, with a `Service guide`
+  line per route. Eligible model routes get their own `Model connections`
+  table ([service guides](docs/reference/skill-reference.md#service-guides)).
+- `/tools` and `/models` entries name a route's service as `service` and the
+  path of its skill as `skill`, for example `"service": "github", "skill":
+  "/skill/locksmith-github"`. Entries without a service have neither key
+  ([wire contract](docs/reference/wire-contract.md#get-tools--kindtool-discovery)).
+- `metadata.service` (`locksmith tool|model put --metadata
+  service=codex|github|linear|slack`) names a route's service explicitly,
+  for GitHub Enterprise or a broker. Without it, Locksmith infers the service
+  from the upstream host or the Codex profile. Any other value, or one on a
+  native MCP route, is refused with 400 `invalid_metadata`; the seed catalog
+  is checked the same way. No migration
+  ([route service](docs/reference/cli-reference.md#route-service)).
+- Service setup guides for GitHub, Slack and Linear
+  ([services](docs/services/README.md)), a first-agent quickstart
+  ([guide](docs/guide/00-quickstart.md)) and an agent developer quickstart
+  ([agents](docs/agents/quickstart.md)).
 
 - Edge components take `net_bind_service = true`, which grants
   `CAP_NET_BIND_SERVICE` and no other capability, so a component running

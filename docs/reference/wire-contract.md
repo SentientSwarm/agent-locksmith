@@ -115,6 +115,15 @@ You're authenticated as **my-first-agent** (`public_id=...`).
 
 ### Tools eligible under your ACL
 ...
+#### HTTP connections                              (tool routes, from /tools)
+...
+#### Model connections                             (model routes, from /models)
+...
+#### Service guides
+- `github`: Service guide: `/skill/locksmith-github`
+...
+## Service guide: GitHub                           (skills/locksmith-github, inlined once)
+...
 ```
 
 The body follows the [Agent Skills](https://agentskills.io/specification)
@@ -132,6 +141,10 @@ Auth-optional, like `/skill`. Returns one skill the daemon embeds, by name:
 repository's `skills/` directory (`locksmith-<service>`). The body is the same
 for every caller and carries no deployment inventory: a valid bearer does not
 personalize it, and an invalid one is refused as on `/skill`.
+
+```sh
+curl --fail --silent --show-error "$LOCKSMITH_URL/skill/locksmith-github"
+```
 
 ```
 GET /skill/locksmith-github
@@ -165,7 +178,8 @@ Authorization: Bearer lk_...
 {
   "tools": [
     {"name": "tavily", "type": "api", "path": "/api/tavily", "description": "Tavily search API"},
-    {"name": "github", "type": "api", "path": "/api/github", "description": "GitHub REST API v3"}
+    {"name": "github", "type": "api", "path": "/api/github", "description": "GitHub REST API v3",
+     "service": "github", "skill": "/skill/locksmith-github"}
   ]
 }
 ```
@@ -181,11 +195,21 @@ Use the [versioned HTTP service contract](../agents/http-services.md) to constru
 its descriptions do not enforce method/path grants. Unrelated metadata stays
 private. Legacy entries without a descriptor retain their existing behavior.
 
-An entry whose route fronts a built-in service also carries `service`
-(`codex`, `github`, `linear` or `slack`) and `skill`, the path of that
-service's skill (`/skill/locksmith-<service>`). Entries without a service have
-neither key. See [Route service](cli-reference.md#route-service) for how a
-route gets one.
+An entry whose route fronts a built-in service also carries `"service"`
+(`codex`, `github`, `linear` or `slack`) and `"skill"`, the path of that
+service's skill (`/skill/locksmith-<service>`, served by `GET /skill/{name}`).
+Entries without a service have neither key. The service is the route's
+`metadata.service` when the operator set one, else Locksmith infers it from the
+upstream host or the Codex profile. A route write with any other
+`metadata.service` is refused with 400 `invalid_metadata`. See
+[Route service](cli-reference.md#route-service). To list the routes that have
+one:
+
+```sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $LOCKSMITH_AGENT_TOKEN" "$LOCKSMITH_URL/tools" \
+  | jq '.tools[] | select(.service) | {name, service, skill}'
+```
 
 An entry whose route has a request policy also carries `request_policy`, the
 rules Locksmith enforces on `/api/{tool_name}/...`; entries without one have
@@ -217,8 +241,11 @@ Authorization: Bearer lk_...
 }
 ```
 
-Same shape as `/tools`, but `kind=model` only. Both lists and personalized
-`/skill` show ACL eligibility, not proof of explicit selection or source health.
+Same shape as `/tools`, but `kind=model` only, including `service` and
+`skill` (the seeded `codex` model resolves to `codex`). The personalized
+`/skill` lists these routes in its `Model connections` table. Both lists and
+personalized `/skill` show ACL eligibility, not proof of explicit selection or
+source health.
 
 ### `ANY /api/{tool_name}/{*path}` — proxy hot path
 
@@ -436,6 +463,7 @@ an operator credential. They are listed because they change what an agent's
 | `GET /admin/operator/tools/{name}/request-policy` | Show it (`request_policy`, or `null`). |
 | `DELETE /admin/operator/tools/{name}/request-policy` | Clear it; the route is no longer restricted by a route policy. |
 | `PUT`, `GET`, `DELETE /admin/operator/models/{name}/request-policy` | The same for a model route. |
+| `PUT /admin/operator/tools/{name}`, `PUT /admin/operator/models/{name}` | A route's `metadata.service` sets the `service` and `skill` its discovery entry shows. A value other than `codex`, `github`, `linear` or `slack`, or one on a native MCP route, is refused with 400 `invalid_metadata`. |
 
 Changes apply to the next admitted request, without a restart. See the
 [CLI reference](cli-reference.md#route-request-policy) for the rule syntax,

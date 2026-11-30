@@ -210,6 +210,42 @@ class ThreeZeroZeroChangelogTest(unittest.TestCase):
             self.assertIn(f"0009 to {newest}", note)
             self.assertIn(f"0023 to {newest}", note)
 
+    def subsection(self, title):
+        found = re.search(rf"^### {title}\n(.*?)(?=^### |\Z)", self.section,
+                          re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(found, title)
+        return found.group(1)
+
+    def test_skill_surface_is_added_and_the_codex_guidance_fix_is_listed(self):
+        # AGENT-414 D-008: the new agent surface and the seeded codex fix.
+        added = self.subsection("Added")
+        for term in ("`GET /skill/{name}`", "`skills/`", "`Service guide`",
+                     "`Model connections`", "`service`", "`skill`",
+                     "`metadata.service`", "`invalid_metadata`"):
+            self.assertIn(term, added)
+        fixed = self.subsection("Fixed")
+        self.assertIn("seeded `codex` model now gets the Codex guidance", fixed)
+
+    def test_section_doc_links_resolve(self):
+        # Every relative link in the 3.0.0 section names a file, and its
+        # #anchor a heading in it (GitHub's slug rule).
+        def slugs(path):
+            out = set()
+            for heading in re.findall(r"^#+ (.+)$", path.read_text(), re.MULTILINE):
+                slug = re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+                out.add(slug)
+            return out
+
+        links = re.findall(r"\]\(((?:docs|README|CHANGELOG)[^)\s]*)\)", self.section)
+        self.assertGreater(len(links), 10)
+        for link in links:
+            with self.subTest(link=link):
+                target, _, anchor = link.partition("#")
+                path = ROOT / target
+                self.assertTrue(path.is_file(), link)
+                if anchor and path.suffix == ".md":
+                    self.assertIn(anchor, slugs(path), link)
+
 
 if __name__ == "__main__":
     unittest.main()

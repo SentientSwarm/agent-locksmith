@@ -115,9 +115,16 @@ bookkeeping still occurs. `/readyz` does not attest every selected source.
 
 ## Service guides
 
-An HTTP or model route that fronts a built-in service (its `/tools` or
-`/models` entry carries `service` and `skill`) gets one line under the
-connection tables, in a `#### Service guides` list:
+An HTTP or model route that fronts a built-in service gets one line under the
+connection tables, in a `#### Service guides` list. Its `/tools` or `/models`
+entry carries the same service as `"service"` and the guide's path as
+`"skill"`:
+
+```json
+{"name": "codex", "type": "api", "path": "/api/codex", "service": "codex", "skill": "/skill/locksmith-codex"}
+```
+
+The guide line for that route:
 
 ```
 - `codex`: Service guide: `/skill/locksmith-codex`
@@ -138,6 +145,8 @@ deeper. The rules:
   `metadata.service`, the upstream host, or the codex profile (see
   [Route service](cli-reference.md#route-service)). The seeded `codex` model
   gets the Codex guide; a route named `codex` on another upstream does not.
+  Route writes refuse any other `metadata.service` with 400
+  `invalid_metadata`, so discovery names only these four services.
 - The same text is served at `GET /skill/locksmith-<service>` for an agent
   that wants to install it (see [Fetch and install a skill](#fetch-and-install-a-skill)).
 

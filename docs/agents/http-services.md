@@ -19,18 +19,48 @@ An optional `http_service` supplies the operation contract below. Entries withou
 it remain supported legacy connections: obtain their public API instructions
 from the operator; do not infer an operation from the registration name.
 
-An entry can also name the service its route fronts: `service` is one of
-`codex`, `github`, `linear` or `slack`, and `skill` is the path of that
-service's skill, such as `/skill/locksmith-github`. Fetch the skill to learn
-how to call the service through Locksmith. Entries for any other service
-have neither key. The operator sets the service, or Locksmith infers it from
-the upstream host (see the [CLI reference](../reference/cli-reference.md#route-service)).
-
 Database-backed listings require current eligibility and activation. A listing
 does not grant access, prove an account is selected or test its source. Even
 `account_selected: true` and `activation: active` retain
 `credential_readiness: not_checked`. Config-only legacy entries identify
 `configuration_only` and have no service descriptor.
+
+## Service and skill fields
+
+An entry can name the service its route fronts. `"service"` is one of
+`codex`, `github`, `linear` or `slack`, and `"skill"` is the path of that
+service's skill:
+
+```json
+{"name": "github-example-org", "type": "api", "path": "/api/github-example-org",
+ "service": "github", "skill": "/skill/locksmith-github"}
+```
+
+Entries for any other service have neither key. `/models` entries carry the
+same fields. List the routes that name a service:
+
+```sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $LOCKSMITH_AGENT_TOKEN" "$LOCKSMITH_URL/tools" \
+  | jq '.tools[] | select(.service) | {name, service, skill}'
+```
+
+Fetch a skill from `GET /skill/{name}` to learn how to call its service
+through Locksmith. It needs no bearer:
+
+```sh
+curl --fail --silent --show-error "$LOCKSMITH_URL/skill/locksmith-github"
+```
+
+Your personalized `/skill` already holds the same guidance. Each route with a
+service gets a `Service guide` line, and each service's skill is inlined once.
+Model routes are listed there in a `Model connections` table. See the
+[`/skill` reference](../reference/skill-reference.md#service-guides).
+
+The operator sets the service as the route's `metadata.service`, or Locksmith
+infers it from the upstream host. A route write with an unknown service is
+refused with 400 `invalid_metadata`, so you never see one. See the
+[CLI reference](../reference/cli-reference.md#route-service).
 
 ## Version 1
 
