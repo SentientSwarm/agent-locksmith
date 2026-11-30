@@ -21,8 +21,8 @@ key from [journey 3](03-credential-custody.md#create-a-sealing-key), plus
 
 Setup and tradeoff guidance for GitHub itself (which token type to choose,
 fine-grained tokens against a classic token plus a policy, and a
-recommended deny list for a broader route) belongs to the GitHub section of
-the per-service operator guides (AGENT-414). This page shows the mechanism.
+recommended deny list for a broader route) is on the
+[GitHub service page](../services/github.md). This page shows the mechanism.
 The full rule syntax is in the
 [route request policy reference](../reference/cli-reference.md#route-request-policy).
 

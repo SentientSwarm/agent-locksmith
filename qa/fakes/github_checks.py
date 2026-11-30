@@ -18,6 +18,14 @@ answers serve the GitHub service skill (skills/locksmith-github):
   as GitHub points at api.github.com, and page 2 has no next link.
 - `POST /graphql` answers `{"data":{"viewer":{"login":"example-user"}}}`.
 
+And three serve the GitHub service page (docs/services/github.md):
+
+- `POST /repos/example-org/demo/pulls` creates pull request 1 (`201`).
+- `POST /example-org/demo.git/git-receive-pack`, a git push on the git route,
+  answers `200` with an empty result and ignores the request body.
+- Every request a rule in `RECOMMENDED_DENY` covers answers `200 {}`, so a
+  refusal of one can only come from Locksmith.
+
 It records every request (it is an `agt_upstream.Upstream`, so `count()` /
 `last()` work) and answers anything else, including any other method, owner,
 repo or commit, with 404. Records stay in memory and never reach evidence: they hold the
@@ -44,6 +52,52 @@ FAILING_RUN = 7002
 ACTIONS_SUITE = 6001
 APP_SUITE = 6002
 VIEWER = "example-user"
+PULL = 1
+
+# The recommended deny list for a classic-token GitHub API route behind
+# `* /**` (docs/services/github.md). Its rule syntax is Locksmith's
+# request-policy syntax: METHODS PATH, `*` one segment, `**` the rest of the
+# path (none or more segments).
+RECOMMENDED_DENY = [
+    "DELETE /**",
+    "PATCH /repos/*/*",
+    "POST /repos/*/*/transfer",
+    "* /repos/*/*/hooks/**",
+    "* /repos/*/*/keys/**",
+    "* /repos/*/*/collaborators/**",
+    "* /repos/*/*/actions/secrets/**",
+    "* /repos/*/*/actions/variables/**",
+    "* /repos/*/*/environments/**",
+    "PUT,POST,PATCH,DELETE /repos/*/*/branches/**",
+    "* /repos/*/*/rulesets/**",
+    "* /orgs/**",
+    "PUT,POST,PATCH,DELETE /user/**",
+    "* /repositories/**",
+    "* /graphql",
+]
+
+
+def _segments_match(pattern: list[str], path: list[str]) -> bool:
+    if not pattern:
+        return not path
+    if pattern[0] == "**":
+        return any(_segments_match(pattern[1:], path[i:]) for i in range(len(path) + 1))
+    if not path:
+        return False
+    return pattern[0] in ("*", path[0]) and _segments_match(pattern[1:], path[1:])
+
+
+def rule_matches(rule: str, method: str, path: str) -> bool:
+    """Whether a request-policy rule (`METHODS PATH`) covers one request."""
+    methods, pattern = rule.split(" ", 1)
+    if methods != "*" and method not in methods.split(","):
+        return False
+    return _segments_match(pattern.strip("/").split("/"), path.strip("/").split("/"))
+
+
+def denied_rule(method: str, path: str) -> str | None:
+    """The first recommended deny rule that covers a request, if any."""
+    return next((r for r in RECOMMENDED_DENY if rule_matches(r, method, path)), None)
 
 _APPS = {
     ACTIONS_SUITE: {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"},
@@ -151,14 +205,22 @@ def answer(method: str, raw_path: str) -> tuple[int, object]:
 
 
 def respond(method: str, raw_path: str, base: str) -> tuple[int, object, dict]:
-    """(status, JSON document, extra headers): `answer` plus paging and GraphQL.
+    """(status, JSON document or raw bytes, extra headers): `answer` plus paging,
+    GraphQL, the service page's writes and the deny-list answers.
 
     `base` is the stub's own URL, which next-page links point at.
     """
     url = urlsplit(raw_path)
     if method == "POST" and url.path == "/graphql":
         return 200, {"data": {"viewer": {"login": VIEWER}}}, {}
+    if method == "POST" and url.path == f"/repos/{OWNER}/{REPO}/pulls":
+        html_url = f"https://github.com/{OWNER}/{REPO}/pull/{PULL}"
+        return 201, {"number": PULL, "state": "open", "draft": True, "html_url": html_url}, {}
+    if method == "POST" and url.path == f"/{OWNER}/{REPO}.git/git-receive-pack":
+        return 200, b"", {"Content-Type": "application/x-git-receive-pack-result"}
     status, doc = answer(method, raw_path)
+    if status == 404 and denied_rule(method, url.path):
+        return 200, {}, {}
     query = parse_qs(url.query)
     if status != 200 or query.get("per_page") != ["1"] or "check_runs" not in doc:
         return status, doc, {}
@@ -187,10 +249,11 @@ class _ChecksHandler(_UpstreamHandler):
             headers.setdefault(name.lower(), []).append(value)
         owner.record(Record(self.command, self.path, headers, body))
         status, doc, extra = respond(self.command, self.path, owner.url)
-        payload = b"" if self.command == "HEAD" else json.dumps(doc).encode()
+        raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+        payload = b"" if self.command == "HEAD" else raw
+        extra = {"Content-Type": "application/json; charset=utf-8"} | extra
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
             for name, value in extra.items():
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(payload)))
