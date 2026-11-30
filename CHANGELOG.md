@@ -859,8 +859,8 @@ forward. Read Upgrading, below, before you install it.
   upstream work, with a `request_policy_denied` audit row and an
   operational-log line. A stored policy that no longer validates fails
   closed with 503 `request_policy_invalid`. Agents see the policy as
-  `request_policy` on the route's `/tools` or `/models` entry and in the
-  personalized `/skill`. Writes are refused with 400
+  `request_policy` on the route's `/tools` or `/models` entry, and a tool
+  route's policy also appears in the personalized `/skill`. Writes are refused with 400
   `invalid_request_policy` or `request_policy_unsupported` (native MCP
   routes), and changing a route's protocol while it has a policy with
   409 `request_policy_present`. Changes apply live and are audited as
