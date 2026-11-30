@@ -11,6 +11,7 @@ those runs, so what you see is what the current release does.
 
 | # | Journey | You will |
 |---|---|---|
+| 0 | [Quickstart](00-quickstart.md) | start Locksmith, connect GitHub and make an agent's first call, in three steps |
 | 1 | [Install and first run](01-install.md) | install the binaries, mint an operator credential, start the daemon and check it |
 | 2 | [Connect an HTTP service](02-http-service.md) | register a service, register an agent, select its account, call through Locksmith, deny and repair |
 | 3 | [Keep credentials in Locksmith](03-credential-custody.md) | seal credentials under a key, select 1Password references, see fail-closed behaviour |
