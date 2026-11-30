@@ -95,6 +95,10 @@ tools: []
 EOF
 ```
 
+A packaged install may hold a seed catalog at `/etc/locksmith/seed/catalog.yaml`.
+The daemon imports it at start. To skip it, set `LOCKSMITH_SEED_PATH=""`
+in the daemon's environment before you start it.
+
 Start the daemon with the sealing key. Leave it running in its own terminal:
 
 <!-- uat:step start bg -->
@@ -103,11 +107,9 @@ LOCKSMITH_CREDENTIAL_SEALING_KEY="$(cat "$LOCKSMITH_HOME/credential-sealing.key"
   locksmithd --config "$LOCKSMITH_HOME/config.yaml"
 ```
 
-A packaged install may hold a seed catalog at `/etc/locksmith/seed/catalog.yaml`.
-The daemon imports it on first start. Set `LOCKSMITH_SEED_PATH=""` to skip it.
-
-Open another terminal and run the home block there. Then load the operator
-token from its file and check that the daemon is ready:
+Open another terminal. Put the binaries on your `PATH` there, as in the
+install step above, and run the home block. Then load the operator token
+from its file and check that the daemon is ready:
 
 <!-- uat:step ready -->
 ```sh
@@ -165,7 +167,8 @@ locksmith tool request-policy "$ROUTE" \
 ```
 
 Register an agent with a grant for the route, then select the route's key
-for it:
+for it. Run this block once: agent names are unique, so a second run fails
+and empties `ci-triage-bot.json`.
 
 <!-- uat:step agent -->
 ```sh
@@ -195,20 +198,20 @@ for each service it can reach:
 <!-- uat:step skill -->
 ```sh
 curl -fsS -H "Authorization: Bearer $LOCKSMITH_TOKEN" "$LOCKSMITH_URL/skill" \
-  > skill.md
-grep '^## Service guide' skill.md
+  > "$LOCKSMITH_HOME/skill.md"
+grep '^## Service guide' "$LOCKSMITH_HOME/skill.md"
 ```
 
-Give `skill.md` to your agent as its instructions. Then make one call as the
+Give `$LOCKSMITH_HOME/skill.md` to your agent as its instructions. Then make one call as the
 agent: list the check runs of the commit.
 
 <!-- uat:step call -->
 ```sh
-curl -sS -o check-runs.json -w 'HTTP %{http_code}\n' \
+curl -sS -o "$LOCKSMITH_HOME/check-runs.json" -w 'HTTP %{http_code}\n' \
   -H "Authorization: Bearer $LOCKSMITH_TOKEN" \
   -H 'Accept: application/vnd.github+json' \
   "$LOCKSMITH_URL/api/$ROUTE/repos/$GITHUB_ORG/$GITHUB_REPO/commits/$COMMIT_SHA/check-runs"
-jq -r '.check_runs[] | [.name, .conclusion] | @tsv' check-runs.json
+jq -r '.check_runs[] | [.name, .conclusion] | @tsv' "$LOCKSMITH_HOME/check-runs.json"
 ```
 
 `HTTP 200` and a list of check runs means it works. Locksmith sent your
@@ -223,8 +226,17 @@ If the call fails, the JSON body names the cause in `error.code`:
 | 403 | `request_not_allowed` | the request policy doesn't allow this method and path |
 | 503 | `credential_unresolved` | the route has no key, or the daemon started without the sealing key |
 
-GitHub's own errors carry a `message` field and no `error.code`. A `401` or
-`404` from GitHub means the token can't read that repository.
+GitHub's own errors carry a `message` field and no `error.code`:
+
+- A `404` means a wrong organization or repository name, or a token that
+  can't read the repository.
+- A `422` means GitHub doesn't know the commit SHA.
+- A `403` can mean the organization uses SAML single sign-on. See the
+  [GitHub gotchas](../services/github.md#gotchas) for SSO and more.
+
+When everything works, delete `operator-token.txt` and `github-token`.
+Keep the operator token in your password manager. Locksmith keeps the
+GitHub token sealed in its database.
 
 ## Next steps
 

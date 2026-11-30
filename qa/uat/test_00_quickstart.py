@@ -130,7 +130,7 @@ def test_agent_reads_its_skill_and_calls_github(journey, stub):
     j.run("agent-env")
     out = j.run("skill").out
     assert "## Service guide: GitHub" in out, out
-    skill = (Path(j.cwd) / "skill.md").read_text()
+    skill = Path(j.var("LOCKSMITH_HOME"), "skill.md").read_text()
     assert f"`{ROUTE}`" in skill, skill[:2000]
     out = j.run("call").out
     assert out.splitlines()[0] == "HTTP 200", out
