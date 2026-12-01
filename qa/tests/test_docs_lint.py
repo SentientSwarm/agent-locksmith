@@ -45,6 +45,7 @@ STYLED = [
     "docs/services",
     "docs/guide/00-quickstart.md",
     "docs/agents/quickstart.md",
+    "docs/development/dependency-licenses.md",
     "docs/reference/glossary.md",
     "skills/locksmith-github",
     "skills/locksmith-slack",

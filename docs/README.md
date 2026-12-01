@@ -136,6 +136,8 @@ Contributor documentation is in [`development/`](development/):
 - [Local review](development/review.md)
 - [Local CI](development/local-ci.md) and the [QA suites](../qa/README.md)
 - [Build identity](development/build-identity.md)
+- [Dependency licenses](development/dependency-licenses.md): the two license
+  checks, the notices file and what to do when one fails
 - [Content inspection](development/inspection.md)
 - [Native MCP daemon boundary](development/native-mcp.md)
 
