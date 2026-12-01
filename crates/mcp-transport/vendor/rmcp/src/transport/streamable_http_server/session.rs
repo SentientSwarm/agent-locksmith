@@ -1,3 +1,4 @@
+// Modified by the agent-locksmith contributors: adds session-manager hooks for cancellation, initialization, task ownership and the initial response. See crates/mcp-transport/vendor/README.md and ownership.patch.
 //! Session management for the Streamable HTTP transport.
 //!
 //! A *session* groups the logically related interactions between a single MCP

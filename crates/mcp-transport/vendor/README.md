@@ -16,6 +16,11 @@ An initial-response hook lets the manager retain cleanup custody until the
 final initialize event is consumed. Default hooks preserve stock spawning,
 token behavior and the one-event initial response.
 
+Apache-2.0 section 4(b) requires modified files to carry a notice. Each of the
+four changed files therefore starts with a comment line, "Modified by the
+agent-locksmith contributors: ...". The line is part of `ownership.patch`, so the
+upstream hashes and the reversal check still hold. No other vendored file has it.
+
 Verify the complete vendored bytes and authored delta from the repository root:
 
 ```sh

@@ -1,3 +1,4 @@
+// Modified by the agent-locksmith contributors: the manager supervises the complete session task and honors its cancellation through initialization. See crates/mcp-transport/vendor/README.md and ownership.patch.
 use std::{
     borrow::Cow,
     collections::HashMap,

@@ -1,6 +1,11 @@
 --- a/src/service.rs
 +++ b/src/service.rs
-@@ -1322,6 +1322,22 @@
+@@ -1,3 +1,4 @@
++// Modified by the agent-locksmith contributors: service shutdown owns, reaps, aborts and joins the handler and send tasks. See crates/mcp-transport/vendor/README.md and ownership.patch.
+ use std::{borrow::Cow, sync::OnceLock};
+ 
+ use futures::FutureExt;
+@@ -1322,6 +1323,22 @@
      tokio::task::spawn_local(future)
  }
  
@@ -23,7 +28,7 @@
  /// Run the service loop over `transport`.
  ///
  /// `initial_messages` are messages the caller already read from `transport`
-@@ -1370,6 +1386,7 @@
+@@ -1370,6 +1387,7 @@
          let mut batch_messages = initial_messages;
          let mut send_task_set = tokio::task::JoinSet::<SendTaskResult>::new();
          let mut response_send_tasks = tokio::task::JoinSet::<()>::new();
@@ -31,17 +36,17 @@
          #[derive(Debug)]
          enum SendTaskResult {
              Request {
-@@ -1438,6 +1455,9 @@
-                         Event::ResponseSendTaskResult(
+@@ -1439,6 +1457,9 @@
                              result.expect("non-empty response send task set")
                          )
-+                    }
+                     }
 +                    _ = handler_tasks.join_next(), if !handler_tasks.is_empty() => {
 +                        continue;
-                     }
++                    }
                      _ = serve_loop_ct.cancelled() => {
                          tracing::info!("task cancelled");
-@@ -1586,7 +1606,7 @@
+                         break QuitReason::Cancelled
+@@ -1586,7 +1607,7 @@
                          };
                          let current_span = tracing::Span::current();
                          let handler_id = id.clone();
@@ -50,7 +55,7 @@
                              let result = ORIGINATING_REQUEST
                                  .scope(handler_id, service.handle_request(request, context))
                                  .await;
-@@ -1694,7 +1714,7 @@
+@@ -1694,7 +1715,7 @@
                              extensions,
                          };
                          let current_span = tracing::Span::current();
@@ -59,23 +64,28 @@
                              let result = service.handle_notification(notification, context).await;
                              if let Err(error) = result {
                                  tracing::warn!(%error, "Error sending notification");
-@@ -1791,6 +1811,13 @@
-         // Preserve the response drain above, then cancel any handlers still running.
+@@ -1792,6 +1813,13 @@
          // EOF does not cancel the externally supplied service token.
          serve_loop_ct.cancel();
-+
+ 
 +        handler_tasks.abort_all();
 +        send_task_set.abort_all();
 +        response_send_tasks.abort_all();
 +        while handler_tasks.join_next().await.is_some() {}
 +        while send_task_set.join_next().await.is_some() {}
 +        while response_send_tasks.join_next().await.is_some() {}
- 
++
          let sink_close_result = transport.close().await;
          if let Err(e) = sink_close_result {
+             tracing::error!(%e, "fail to close sink");
 --- a/src/transport/streamable_http_server/session.rs
 +++ b/src/transport/streamable_http_server/session.rs
-@@ -91,6 +91,21 @@
+@@ -1,3 +1,4 @@
++// Modified by the agent-locksmith contributors: adds session-manager hooks for cancellation, initialization, task ownership and the initial response. See crates/mcp-transport/vendor/README.md and ownership.patch.
+ //! Session management for the Streamable HTTP transport.
+ //!
+ //! A *session* groups the logically related interactions between a single MCP
+@@ -91,6 +92,21 @@
      type Error: std::error::Error + Send + 'static;
      type Transport: crate::transport::Transport<RoleServer>;
  
@@ -97,11 +107,10 @@
      /// Create a new session and return its ID together with the transport
      /// that will be used to exchange MCP messages within this session.
      fn create_session(
-@@ -103,6 +118,17 @@
-         id: &SessionId,
+@@ -104,6 +120,17 @@
          message: ClientJsonRpcMessage,
      ) -> impl Future<Output = Result<ServerJsonRpcMessage, Self::Error>> + Send;
-+
+ 
 +    /// Own the initial response body, including an unpolled body drop. Clients
 +    /// may stop reading after its final event without polling EOF. The default
 +    /// preserves the original one-event response stream.
@@ -112,12 +121,18 @@
 +    ) -> Result<impl Stream<Item = ServerSseMessage> + Send + Sync + 'static, Self::Error> {
 +        Ok(futures::stream::iter([ServerSseMessage::from_message(response)]))
 +    }
- 
++
      /// Return `true` if a session with the given ID exists and is active.
      fn has_session(&self, id: &SessionId)
+     -> impl Future<Output = Result<bool, Self::Error>> + Send;
 --- a/src/transport/streamable_http_server/tower.rs
 +++ b/src/transport/streamable_http_server/tower.rs
-@@ -30,7 +30,7 @@
+@@ -1,3 +1,4 @@
++// Modified by the agent-locksmith contributors: the manager supervises the complete session task and honors its cancellation through initialization. See crates/mcp-transport/vendor/README.md and ownership.patch.
+ use std::{
+     borrow::Cow,
+     collections::HashMap,
+@@ -30,7 +31,7 @@
          InitializeRequestParams, InitializedNotification, JsonObject, JsonRpcError,
          ProtocolVersion, RequestId, ServerConfig, ServerJsonRpcMessage, ServerResult,
      },
@@ -126,7 +141,7 @@
      service::{
          NotificationContext, RequestContext, Service, negotiate_protocol_version,
          serve_directly_with_ct, uses_legacy_lifecycle,
-@@ -1618,28 +1618,34 @@
+@@ -1618,28 +1619,34 @@
          S: crate::ServerHandler + Send + 'static,
          M: SessionManager,
      {
@@ -168,7 +183,7 @@
          });
      }
  
-@@ -2197,8 +2203,10 @@
+@@ -2197,8 +2204,10 @@
                              );
                          });
                  }
@@ -183,17 +198,22 @@
                      let priming = ServerSseMessage::priming("0", retry);
 --- a/src/transport/worker.rs
 +++ b/src/transport/worker.rs
-@@ -203,6 +203,13 @@
- impl<W: Worker> WorkerTransport<W> {
+@@ -1,3 +1,4 @@
++// Modified by the agent-locksmith contributors: exposes the worker abort handle without transferring its join handle. See crates/mcp-transport/vendor/README.md and ownership.patch.
+ use std::{
+     borrow::Cow,
+     collections::HashMap,
+@@ -204,6 +205,13 @@
      pub fn cancel_token(&self) -> CancellationToken {
          self.ct.clone()
-+    }
+     }
 +    /// Abort the owned worker without taking its join handle. Callers must
 +    /// still await `close` to observe termination.
 +    pub fn worker_abort_handle(&self) -> Option<tokio::task::AbortHandle> {
 +        self.join_handle
 +            .as_ref()
 +            .map(tokio::task::JoinHandle::abort_handle)
-     }
++    }
      pub fn spawn(worker: W) -> Self {
          Self::spawn_with_ct(worker, CancellationToken::new())
+     }

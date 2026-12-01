@@ -1,3 +1,4 @@
+// Modified by the agent-locksmith contributors: service shutdown owns, reaps, aborts and joins the handler and send tasks. See crates/mcp-transport/vendor/README.md and ownership.patch.
 use std::{borrow::Cow, sync::OnceLock};
 
 use futures::FutureExt;

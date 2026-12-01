@@ -1,3 +1,4 @@
+// Modified by the agent-locksmith contributors: exposes the worker abort handle without transferring its join handle. See crates/mcp-transport/vendor/README.md and ownership.patch.
 use std::{
     borrow::Cow,
     collections::HashMap,
