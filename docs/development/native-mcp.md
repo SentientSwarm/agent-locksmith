@@ -19,7 +19,7 @@ Public contracts: [operator setup](../operator/native-mcp.md),
 
 Root Cargo consumes `crates/mcp-transport` and applies its accepted four-file
 rmcp ownership patch at the consuming root. Pins remain rmcp3.7.0,
-reqwest0.13.2, sse-stream0.2.6, serde_json1.0.149 and Tokio1.50.0.
+reqwest0.13.2, sse-stream0.2.6 and serde_json1.0.149; Tokio has a 1.53.3 floor.
 Existing HTTP reqwest0.12 is separate. Python interoperation uses mcp2.3.0 and
 the [28 pinned packages](../../tests/native_process/requirements.txt).
 Protocol2025-11-25 is explicit; no stateless2026 or legacy-SSE fallback is enabled.
