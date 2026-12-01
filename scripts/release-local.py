@@ -67,7 +67,9 @@ ROLES = ("locksmith", "locksmithd")
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 NOTICES_STEP = "third-party notices"
 NOTICES_GENERATOR = "scripts/third-party-notices.py"
-BUILD_ENV = "AWS_LC_SYS_USE_SYSTEM=0"  # AGENT-425 C8: never link a system AWS-LC (builds on the Mac run in its login environment)
+BUILD_ENV_NAME = "AWS_LC_SYS_USE_SYSTEM"
+BUILD_ENV = f"{BUILD_ENV_NAME}=0"  # AGENT-425 C8: never link a system AWS-LC (builds on the Mac run in its login environment)
+BUILD_UNSET = "AWS_LC_SYS_SYSTEM_DIR"  # AGENT-461: with USE_SYSTEM=0 an inherited SYSTEM_DIR aborts the build
 NOTICES_TIMEOUT = 1200  # the generator allows 300 s for each of three cargo metadata calls
 
 
@@ -110,8 +112,16 @@ def cargo_args(target):
 
 
 def build_command(target):
-    """The build command, with the environment setting in the string itself so it reaches every host."""
-    return " ".join([BUILD_ENV, *(shlex.quote(a) for a in ["cargo", *cargo_args(target)])])
+    """The build command, with the environment change in the string itself so it reaches every host.
+
+    AGENT-461: aws-lc-sys reads AWS_LC_SYS_<NAME>_<target> before AWS_LC_SYS_<NAME>, so the generic
+    USE_SYSTEM=0 alone loses to an inherited per-target =1, and an inherited SYSTEM_DIR makes
+    USE_SYSTEM=0 abort the build. Clear the SYSTEM_DIR pair and set USE_SYSTEM=0 at both levels.
+    `env -u` is the same on Linux and macOS."""
+    suffix = target.triple.lower().replace("-", "_")
+    unset = [f"-u {BUILD_UNSET}", f"-u {BUILD_UNSET}_{suffix}"]
+    setting = [BUILD_ENV, f"{BUILD_ENV_NAME}_{suffix}=0"]
+    return " ".join(["env", *unset, *setting, *(shlex.quote(a) for a in ["cargo", *cargo_args(target)])])
 
 
 # AGENT-425 C7: the shared libraries each target's binaries may ask for, measured on the 3.0.0 assets.

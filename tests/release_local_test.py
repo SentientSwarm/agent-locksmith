@@ -3,7 +3,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 import platform
+import shlex
 import socket
 import struct
 import subprocess
@@ -144,7 +146,8 @@ class ReleaseLocal(unittest.TestCase):
             self.assertIn("--locked", args)
             self.assertIn("--release", args)
             # AGENT-425 C8: the setting is in the command string itself, so it reaches the Mac over SSH
-            self.assertTrue(L.build_command(target).startswith("AWS_LC_SYS_USE_SYSTEM=0 cargo +1.94.0 "), target.triple)
+            self.assertTrue(L.build_command(target).endswith(" cargo " + shlex.join(args)), target.triple)
+            self.assertIn(" AWS_LC_SYS_USE_SYSTEM=0 ", L.build_command(target), target.triple)
             self.assertEqual(args[args.index("--target") + 1], target.triple)
         smoke = {t.suffix: t.smoke for t in L.TARGETS}
         self.assertEqual(smoke, {"linux-amd64": "native", "linux-arm64": "qemu-user",
@@ -273,7 +276,30 @@ class ReleaseLocal(unittest.TestCase):
         text = (self.out / "assets" / "validation.json").read_text()
         entry = json.loads(text)["assets"]["locksmithd-linux-arm64"]
         self.assertEqual(entry["build"]["shared_libraries"], LIBRARIES["aarch64-unknown-linux-gnu"])
-        self.assertTrue(entry["build"]["command"].startswith("AWS_LC_SYS_USE_SYSTEM=0 cargo "))
+        self.assertTrue(entry["build"]["command"].startswith("env -u AWS_LC_SYS_SYSTEM_DIR "))
+        self.assertIn(" AWS_LC_SYS_USE_SYSTEM=0 ", entry["build"]["command"])
+
+    def test_build_command_overrides_inherited_aws_lc_settings(self):
+        # AGENT-461: aws-lc-sys reads AWS_LC_SYS_<NAME>_<target> before the generic name, and a
+        # SYSTEM_DIR with USE_SYSTEM=0 aborts. Run the command in bash with conflicting inherited
+        # settings and a fake cargo that prints its environment: it must see only USE_SYSTEM=0, both levels.
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            fake = bindir / "cargo"
+            fake.write_text("#!/bin/sh\nexec env\n")
+            fake.chmod(0o755)
+            for target in L.TARGETS:
+                with self.subTest(target=target.triple):
+                    suffix = target.triple.lower().replace("-", "_")
+                    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}",
+                           "AWS_LC_SYS_SYSTEM_DIR": "/opt/awslc", f"AWS_LC_SYS_SYSTEM_DIR_{suffix}": "/opt/awslc",
+                           "AWS_LC_SYS_USE_SYSTEM": "1", f"AWS_LC_SYS_USE_SYSTEM_{suffix}": "1"}
+                    done = subprocess.run(["bash", "-c", L.build_command(target)], env=env,
+                                          capture_output=True, text=True, timeout=60, check=True)
+                    seen = dict(line.split("=", 1) for line in done.stdout.splitlines()
+                                if line.startswith("AWS_LC_SYS_"))
+                    self.assertEqual(seen, {"AWS_LC_SYS_USE_SYSTEM": "0", f"AWS_LC_SYS_USE_SYSTEM_{suffix}": "0"})
 
     def test_capture_script_quotes_every_path(self):
         # Output-derived paths reach a shell; a space or $ in them must not split or expand.
