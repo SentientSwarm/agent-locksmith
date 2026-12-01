@@ -350,6 +350,25 @@ class NoticesTest(unittest.TestCase):
         text = self.generate()[0].decode()
         self.assertIn("Copyright (c) Grace Hopper\n\n" + (ROOT / "licenses" / "MIT.txt").read_text(), text)
 
+    def test_crate_authors_win_over_override_authors(self):
+        fx = self.fx
+        fx.package("both", files={}, authors=["Ada Lovelace"])
+        fx.overrides.write_text('{"crates": {"both": {"license_texts": ["MIT"], "authors": ["Grace Hopper"]}}}')
+        fx.metadata_all({"root": [("both", None)], "both": []})
+        text = self.generate()[0].decode()
+        self.assertIn("Copyright (c) Ada Lovelace\n\n", text)
+        self.assertNotIn("Grace Hopper", text)
+
+    def test_refuses_override_authors_not_a_list_of_strings(self):
+        for i, bad in enumerate(('"Grace Hopper"', "[]", '[""]', "[1]", '["Grace", 2]')):
+            with self.subTest(authors=bad):
+                fx = self.fx
+                name = f"anon{i}"
+                fx.package(name, files={})
+                fx.overrides.write_text('{"crates": {"%s": {"license_texts": ["MIT"], "authors": %s}}}' % (name, bad))
+                fx.metadata_all({"root": [(name, None)], name: []})
+                self.assertIn(name, self.refused("--out", str(self.out)))
+
     def test_refuses_stale_override(self):
         fx = self.fx
         fx.package("a", files={"LICENSE": b"a\n"})

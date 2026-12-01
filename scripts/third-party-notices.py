@@ -199,6 +199,15 @@ def load_overrides(path: Path) -> dict:
     for name, entry in crates.items():
         if set(entry) - OVERRIDE_KEYS:
             raise Refusal(f"{name}: unknown override keys {sorted(set(entry) - OVERRIDE_KEYS)}")
+        if "authors" in entry:
+            authors = entry["authors"]
+            # A bare string would be joined character by character into the copyright line.
+            if not (
+                isinstance(authors, list)
+                and authors
+                and all(isinstance(a, str) and a.strip() for a in authors)
+            ):
+                raise Refusal(f"{name}: override authors must be a non-empty list of non-empty strings")
     return crates
 
 
@@ -329,7 +338,7 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
         if ov.get("repo_license"):
             w.text(f"{name}-{ver}: the {root_pkg['name']} LICENSE", repo_license)
         elif ov.get("license_texts"):
-            authors = ", ".join(ov.get("authors") or pkg.get("authors") or [])
+            authors = ", ".join(pkg.get("authors") or ov.get("authors") or [])
             if not authors:
                 raise Refusal(f"{name} {ver}: override needs authors in Cargo.toml, or an authors list in the override, for the copyright line")
             for license_id in ov["license_texts"]:
