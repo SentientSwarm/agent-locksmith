@@ -218,6 +218,11 @@ class ReleaseNotes(unittest.TestCase):
             R.changelog_section((ROOT / "CHANGELOG.md").read_text(), R.version(ROOT))
         )
 
+    def test_the_manifest_version_is_the_newest_changelog_section(self):
+        # A new CHANGELOG section and the Cargo version move together, so notes come from it.
+        newest = re.search(r"^## (\S+)$", (ROOT / "CHANGELOG.md").read_text(), re.MULTILINE).group(1)
+        self.assertEqual(R.version(ROOT), newest)
+
     def test_six_binaries_for_the_three_shipped_platforms(self):
         self.assertEqual(R.SUFFIXES, ["linux-amd64", "linux-arm64", "darwin-arm64"])
         self.assertEqual(len(R.BINARIES), 6)
