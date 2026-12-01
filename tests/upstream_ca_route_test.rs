@@ -69,7 +69,11 @@ async fn tls_upstream() -> Chain {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let app = axum::Router::new().route("/ping", axum::routing::get(|| async { "pong" }));
-    tokio::spawn(axum_server::from_tcp_rustls(listener, tls).serve(app.into_make_service()));
+    tokio::spawn(
+        axum_server::from_tcp_rustls(listener, tls)
+            .unwrap()
+            .serve(app.into_make_service()),
+    );
     Chain {
         intermediate_pem: int.pem(),
         unrelated_ca_pem: other.pem(),

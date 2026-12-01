@@ -29,6 +29,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::conn::auto::Builder as ConnBuilder;
 use rustls::ServerConfig;
+use rustls::pki_types::pem::{Error as PemError, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use tokio::net::TcpListener;
@@ -194,7 +195,7 @@ fn build_server_config(
     // Server cert chain.
     let cert_pem = std::fs::read(server_cert_path)?;
     let key_pem = std::fs::read(server_key_path)?;
-    let cert_chain: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_pem.as_slice())
+    let cert_chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&cert_pem)
         .collect::<Result<_, _>>()
         .map_err(|e| {
             io::Error::new(
@@ -208,13 +209,14 @@ fn build_server_config(
             format!("{}: no CERTIFICATE PEM blocks", server_cert_path.display()),
         ));
     }
-    let key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut key_pem.as_slice())
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("server key parse: {e}")))?
-        .ok_or_else(|| {
-            io::Error::new(
+    let key: PrivateKeyDer<'static> =
+        PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| match e {
+            // A file with no key block is its own message (unchanged from 3.0.0).
+            PemError::NoItemsFound => io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("{}: no PRIVATE KEY block", server_key_path.display()),
-            )
+            ),
+            e => io::Error::new(io::ErrorKind::InvalidData, format!("server key parse: {e}")),
         })?;
 
     // Client CA roots.
@@ -260,3 +262,76 @@ fn build_server_config(
 
 // Trait import shim for axum::Router::oneshot.
 use axum::response::IntoResponse;
+
+#[cfg(test)]
+mod pem_load_tests {
+    //! AGENT-425 F-005: the server cert/key are read through rustls-pki-types'
+    //! `PemObject`; the operator-facing error strings must not change.
+    use super::*;
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        cert_pem: String,
+        key_pem: String,
+    }
+
+    fn fixture() -> Fixture {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        Fixture {
+            dir: tempfile::tempdir().unwrap(),
+            cert_pem: ck.cert.pem(),
+            key_pem: ck.key_pair.serialize_pem(),
+        }
+    }
+
+    fn build(f: &Fixture, cert: &str, key: &str) -> io::Result<ServerConfig> {
+        let cert_path = f.dir.path().join("server.crt");
+        let key_path = f.dir.path().join("server.key");
+        std::fs::write(&cert_path, cert).unwrap();
+        std::fs::write(&key_path, key).unwrap();
+        // The CA bundle is read after the server cert and key, so the
+        // failure cases never reach it; the happy path uses the cert itself.
+        build_server_config(&cert_path, &key_path, &f.cert_pem, AuthMode::Mtls)
+    }
+
+    #[test]
+    fn valid_pem_pair_builds_a_server_config() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let f = fixture();
+        build(&f, &f.cert_pem, &f.key_pem).expect("valid cert and key");
+    }
+
+    #[test]
+    fn key_file_without_a_private_key_block_names_the_file() {
+        let f = fixture();
+        // A file holding only a certificate has no key block.
+        let err = build(&f, &f.cert_pem, &f.cert_pem).unwrap_err();
+        let key_path = f.dir.path().join("server.key");
+        assert_eq!(
+            err.to_string(),
+            format!("{}: no PRIVATE KEY block", key_path.display())
+        );
+    }
+
+    #[test]
+    fn cert_file_without_a_certificate_block_names_the_file() {
+        let f = fixture();
+        let err = build(&f, &f.key_pem, &f.key_pem).unwrap_err();
+        let cert_path = f.dir.path().join("server.crt");
+        assert_eq!(
+            err.to_string(),
+            format!("{}: no CERTIFICATE PEM blocks", cert_path.display())
+        );
+    }
+
+    #[test]
+    fn malformed_key_block_reports_a_server_key_parse_error() {
+        let f = fixture();
+        let bad = "-----BEGIN PRIVATE KEY-----\n!!!not base64!!!\n-----END PRIVATE KEY-----\n";
+        let err = build(&f, &f.cert_pem, bad).unwrap_err();
+        assert!(
+            err.to_string().starts_with("server key parse: "),
+            "got: {err}"
+        );
+    }
+}

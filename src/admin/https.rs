@@ -108,10 +108,10 @@ pub async fn serve(
     });
 
     info!(addr = %addr, cert = %cert_path.display(), "admin HTTPS listener bound");
-    let result = axum_server::from_tcp_rustls(listener, tls)
-        .handle(handle)
-        .serve(app.into_make_service())
-        .await;
+    let result = match axum_server::from_tcp_rustls(listener, tls) {
+        Ok(server) => server.handle(handle).serve(app.into_make_service()).await,
+        Err(e) => Err(e),
+    };
     if let Err(e) = &result {
         warn!(error = %e, "admin HTTPS server exited with error");
     }

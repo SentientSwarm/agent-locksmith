@@ -101,10 +101,10 @@ pub async fn serve(
     });
 
     info!(addr = %addr, "bootstrap-only listener bound");
-    let result = axum_server::from_tcp_rustls(listener, tls)
-        .handle(handle)
-        .serve(app.into_make_service())
-        .await;
+    let result = match axum_server::from_tcp_rustls(listener, tls) {
+        Ok(server) => server.handle(handle).serve(app.into_make_service()).await,
+        Err(e) => Err(e),
+    };
     if let Err(e) = &result {
         warn!(error = %e, "bootstrap-only listener exited with error");
     }

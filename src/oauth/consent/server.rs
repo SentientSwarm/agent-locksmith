@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use std::{sync::Mutex, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -37,12 +38,10 @@ impl Supervisor {
             .map_err(|_| Error("callback_bind_failed"))?;
         let cert = std::fs::read(&cfg.cert_path).map_err(|_| Error("callback_tls_failed"))?;
         let key = std::fs::read(&cfg.key_path).map_err(|_| Error("callback_tls_failed"))?;
-        let certs = rustls_pemfile::certs(&mut &cert[..])
+        let certs = CertificateDer::pem_slice_iter(&cert)
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| Error("callback_tls_failed"))?;
-        let key = rustls_pemfile::private_key(&mut &key[..])
-            .map_err(|_| Error("callback_tls_failed"))?
-            .ok_or(Error("callback_tls_failed"))?;
+        let key = PrivateKeyDer::from_pem_slice(&key).map_err(|_| Error("callback_tls_failed"))?;
         let tls = rustls::ServerConfig::builder()
             .with_no_client_auth()
             .with_single_cert(certs, key)

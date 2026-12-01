@@ -164,7 +164,11 @@ mod tests {
         // No routes (the QA contract counts routes in src/): any answer,
         // here a 404, proves the TLS handshake verified.
         let app = axum::Router::new();
-        tokio::spawn(axum_server::from_tcp_rustls(listener, tls).serve(app.into_make_service()));
+        tokio::spawn(
+            axum_server::from_tcp_rustls(listener, tls)
+                .unwrap()
+                .serve(app.into_make_service()),
+        );
         (port, ca.pem())
     }
 
