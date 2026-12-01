@@ -437,3 +437,6 @@ external migration tool to run.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+Release binaries include third-party code under permissive licenses. Each release lists them in
+`THIRD-PARTY-NOTICES.txt`. The vendored rmcp SDK in `crates/mcp-transport/vendor/rmcp` is Apache-2.0.

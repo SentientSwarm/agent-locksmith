@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.1
+
+3.0.1 adds a dependency license policy and ships the licenses of the third-party code in the programs.
+
+### Added
+
+- A dependency license policy (AGENT-416). `deny.toml` allows a fixed set of permissive licenses and
+  crates.io sources. Local CI runs `cargo deny check licenses bans sources`, so a crate outside the
+  policy fails before release. Each release now carries `THIRD-PARTY-NOTICES.txt`, built from
+  `Cargo.lock` with each crate's license files. The vendored rmcp SDK's modified files carry
+  Apache-2.0 modification notices.
+
+### Upgrading
+
+- A release has nine files: the six programs, `THIRD-PARTY-NOTICES.txt`, `SHA256SUMS` (seven
+  lines) and `validation.json`. 3.0.0 had eight files and no notices.
+
 ## 3.0.0
 
 3.0.0 is a major release: it removes legacy mode, requires an explicit

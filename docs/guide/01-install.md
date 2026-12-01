@@ -11,8 +11,9 @@ This takes about five minutes.
 ## Install the binaries
 
 Releases carry both programs for Linux amd64, Linux arm64 and macOS on Apple
-silicon. Download them for your platform from the latest GitHub release,
-check them against `SHA256SUMS`, and put them on your `PATH`:
+silicon. Each release also carries `THIRD-PARTY-NOTICES.txt`, with the licenses of the third-party
+code in the programs. `SHA256SUMS` lists it. Download the programs for your platform from the
+latest GitHub release. Check them against `SHA256SUMS`, then put them on your `PATH`:
 
 ```sh
 platform=linux-amd64   # or linux-arm64, darwin-arm64
