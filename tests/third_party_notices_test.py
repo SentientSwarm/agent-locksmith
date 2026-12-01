@@ -342,6 +342,14 @@ class NoticesTest(unittest.TestCase):
         fx.metadata_all({"root": [("anon", None)], "anon": []})
         self.assertIn("anon 1.0.0", self.refused("--out", str(self.out)))
 
+    def test_override_authors_stand_in_for_missing_cargo_authors(self):
+        fx = self.fx
+        fx.package("anon", files={})
+        fx.overrides.write_text('{"crates": {"anon": {"license_texts": ["MIT"], "authors": ["Grace Hopper"]}}}')
+        fx.metadata_all({"root": [("anon", None)], "anon": []})
+        text = self.generate()[0].decode()
+        self.assertIn("Copyright (c) Grace Hopper\n\n" + (ROOT / "licenses" / "MIT.txt").read_text(), text)
+
     def test_refuses_stale_override(self):
         fx = self.fx
         fx.package("a", files={"LICENSE": b"a\n"})

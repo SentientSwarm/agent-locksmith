@@ -9,6 +9,24 @@
     "locksmith-mcp-transport": {
       "repo_license": true
     },
+    "objc2-core-foundation": {
+      "license_texts": [
+        "MIT",
+        "Apache-2.0"
+      ],
+      "authors": [
+        "Mads Marquart"
+      ]
+    },
+    "objc2-system-configuration": {
+      "license_texts": [
+        "MIT",
+        "Apache-2.0"
+      ],
+      "authors": [
+        "Mads Marquart"
+      ]
+    },
     "rmcp": {
       "note": "agent-locksmith modified four files of this SDK (see crates/mcp-transport/vendor/ownership.patch); each modified file carries a notice of the change."
     }

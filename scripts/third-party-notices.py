@@ -38,7 +38,7 @@ SKIP_DIRS = ("target",)
 TEMPLATE_NOTE = "the toolchain's license template; the report above names the holders"
 DEFAULT_TIMEOUT = 300
 RULE = "=" * 78
-OVERRIDE_KEYS = {"license_texts", "repo_license", "note"}
+OVERRIDE_KEYS = {"license_texts", "repo_license", "note", "authors"}
 
 
 class Refusal(Exception):
@@ -329,9 +329,9 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
         if ov.get("repo_license"):
             w.text(f"{name}-{ver}: the {root_pkg['name']} LICENSE", repo_license)
         elif ov.get("license_texts"):
-            authors = ", ".join(pkg.get("authors") or [])
+            authors = ", ".join(ov.get("authors") or pkg.get("authors") or [])
             if not authors:
-                raise Refusal(f"{name} {ver}: override needs authors in Cargo.toml for the copyright line")
+                raise Refusal(f"{name} {ver}: override needs authors in Cargo.toml, or an authors list in the override, for the copyright line")
             for license_id in ov["license_texts"]:
                 text = f"Copyright (c) {authors}\n\n".encode() + canonical_text(
                     licenses_dir, license_id, f"{name} {ver}"
