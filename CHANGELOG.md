@@ -2,7 +2,7 @@
 
 ## 3.0.1
 
-3.0.1 adds a dependency license policy and ships the licenses of the third-party code in the programs.
+3.0.1 adds a dependency license policy, ships the licenses of the third-party code in the programs, and updates dependencies with security fixes.
 
 ### Added
 
@@ -12,8 +12,20 @@
   `Cargo.lock` with each crate's license files. The vendored rmcp SDK's modified files carry
   Apache-2.0 modification notices.
 
+### Security
+
+- Dependency updates with security fixes (AGENT-425). sqlx moves to 0.9, which bundles SQLite
+  3.54.1 (3.0.0 bundled 3.46.0). tokio is no longer pinned to an exact version, and tokio, hyper
+  and the TLS, URL and PEM libraries are updated. The YAML library is replaced by `serde_norway`
+  and PEM files are read through `rustls-pki-types`, because the crates they replace are
+  unmaintained.
+- Release builds never link a system AWS-LC. `scripts/release-local.py` builds with
+  `AWS_LC_SYS_USE_SYSTEM=0` and refuses a program that links a shared library outside a fixed
+  per-target list, so a release built on a host with its own AWS-LC still starts on any machine.
+
 ### Upgrading
 
+- Existing databases open unchanged. There is no migration and nothing to do.
 - A release has nine files: the six programs, `THIRD-PARTY-NOTICES.txt`, `SHA256SUMS` (seven
   lines) and `validation.json`. 3.0.0 had eight files and no notices.
 
