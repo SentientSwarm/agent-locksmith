@@ -41,6 +41,13 @@ AWS_LC_SYS_USE_SYSTEM=0 cargo +1.94.0 build --locked --release --bins
 
 `AWS_LC_SYS_USE_SYSTEM=0` stops aws-lc-sys from linking a system AWS-LC that machines without it lack.
 
+The release script is stricter, because a build host can carry its own AWS-LC settings.
+It clears any inherited `AWS_LC_SYS_SYSTEM_DIR`, generic or per target.
+It sets `AWS_LC_SYS_USE_SYSTEM=0` and the per-target `AWS_LC_SYS_USE_SYSTEM_<target>=0`, with the triple in lowercase and `-` as `_`.
+aws-lc-sys reads the per-target setting before the generic one, so an inherited per-target `1` would override the generic `0`.
+A `SYSTEM_DIR` left set together with `USE_SYSTEM=0` aborts the build.
+A manual build on a host with such settings should clear them the same way.
+
 The manifest keeps symbols in release build-time artifacts
 (`[profile.release.build-override] strip = false`). It applies only to host build
 scripts and proc-macros; runtime optimization and the shipped binaries' profile
