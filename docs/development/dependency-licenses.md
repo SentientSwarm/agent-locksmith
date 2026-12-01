@@ -80,7 +80,7 @@ Cargo packages for these crates carry no license text, so the script has nothing
 3. Name the license texts, such as `"license_texts": ["MIT", "Apache-2.0"]`, or set `"repo_license": true` for Locksmith's own crates.
 4. Run the notices check again.
 
-An override applies only when the package ships no license file. The script looks for license files at any depth and under `LICENSES/`, and refuses a `license_texts` override for a crate that has them. It takes the copyright line from the crate's `authors`, or from an `"authors"` list in the override when the crate declares none (name the holder from the repository's license file), and refuses when both are empty.
+An override applies only when the package ships no license file. The script looks for license files at any depth and under `LICENSES/`, and refuses a `license_texts` override for a crate that has them. It takes the copyright line from the crate's `authors`. When the crate declares none, it uses an `"authors"` list in the override, so name the holder from the repository's license file. It refuses when both are empty.
 
 Only `licenses/MIT.txt` and `licenses/Apache-2.0.txt` exist. For another license, add `licenses/<id>.txt` first. The script also refuses an override for a crate that no longer ships, so delete stale entries.
 
