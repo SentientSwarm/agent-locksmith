@@ -20,16 +20,41 @@ SPEC.loader.exec_module(R)
 REV = "a" * 40
 
 
+def notices_text(revision: str = REV) -> bytes:
+    # The header scripts/third-party-notices.py writes.
+    return (
+        f"THIRD-PARTY NOTICES\nagent-locksmith 3.0.0, revision {revision}\n"
+        "Targets: x86_64-unknown-linux-gnu\nCrates: 1\n"
+    ).encode()
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def assets(root: Path, version: str = "3.0.0", revision: str = REV) -> Path:
-    for name in R.BINARIES:
-        (root / name).write_bytes(name.encode())
-    (root / "SHA256SUMS").write_text(
-        "".join(f"{hashlib.sha256(n.encode()).hexdigest()}  {n}\n" for n in R.BINARIES)
-    )
+    files = {name: name.encode() for name in R.BINARIES}
+    files[R.NOTICES] = notices_text(revision)
+    for name, data in files.items():
+        (root / name).write_bytes(data)
+    (root / "SHA256SUMS").write_text("".join(f"{sha(files[n])}  {n}\n" for n in sorted(files)))
     (root / "validation.json").write_text(
-        json.dumps({"source": {"version": version, "revision": revision}})
+        json.dumps({
+            "source": {"version": version, "revision": revision},
+            "third_party_notices": {
+                "file": R.NOTICES, "sha256": sha(files[R.NOTICES]), "revision": revision,
+                "targets": ["x86_64-unknown-linux-gnu"], "crate_count": 1,
+                "generator": "scripts/third-party-notices.py",
+            },
+        })
     )
     return root
+
+
+def rewrite_sums(root: Path, names) -> None:
+    (root / "SHA256SUMS").write_text(
+        "".join(f"{sha((root / n).read_bytes())}  {n}\n" for n in sorted(names))
+    )
 
 
 class ReleaseWorkflow(unittest.TestCase):
@@ -97,6 +122,62 @@ class ReleaseNotes(unittest.TestCase):
     def test_complete_asset_set_passes(self):
         R.check_assets(assets(self.dir), "3.0.0", REV)
 
+    def test_nine_files_and_a_seven_line_sha256sums(self):
+        assets(self.dir)
+        self.assertEqual(
+            R.EXPECTED,
+            set(R.BINARIES) | {"THIRD-PARTY-NOTICES.txt", "SHA256SUMS", "validation.json"},
+        )
+        self.assertEqual(len(R.EXPECTED), 9)
+        self.assertEqual(len((self.dir / "SHA256SUMS").read_text().splitlines()), 7)
+
+    def test_missing_notices_refuse(self):
+        assets(self.dir)
+        (self.dir / R.NOTICES).unlink()
+        with self.assertRaisesRegex(ValueError, "missing \\['THIRD-PARTY-NOTICES.txt'\\]"):
+            R.check_assets(self.dir, "3.0.0", REV)
+
+    def test_sha256sums_without_the_notices_refuses(self):
+        assets(self.dir)
+        rewrite_sums(self.dir, R.BINARIES)  # the 3.0.0 six-line form
+        with self.assertRaisesRegex(ValueError, "does not list exactly the six binaries and THIRD-PARTY"):
+            R.check_assets(self.dir, "3.0.0", REV)
+
+    def test_notices_that_do_not_match_sha256sums_refuse(self):
+        assets(self.dir)
+        with (self.dir / R.NOTICES).open("ab") as notices:
+            notices.write(b"appended\n")
+        with self.assertRaisesRegex(ValueError, "THIRD-PARTY-NOTICES.txt does not match SHA256SUMS"):
+            R.check_assets(self.dir, "3.0.0", REV)
+
+    def test_notices_for_another_revision_refuse(self):
+        assets(self.dir)
+        (self.dir / R.NOTICES).write_bytes(notices_text("b" * 40))
+        rewrite_sums(self.dir, R.LISTED)  # consistent checksums, wrong header
+        with self.assertRaisesRegex(ValueError, f"is for revision {'b' * 40}, not this run's"):
+            R.check_assets(self.dir, "3.0.0", REV)
+
+    def test_notices_without_a_revision_header_refuse(self):
+        assets(self.dir)
+        (self.dir / R.NOTICES).write_bytes(b"some other file\n")
+        rewrite_sums(self.dir, R.LISTED)
+        with self.assertRaisesRegex(ValueError, "no revision in its header"):
+            R.check_assets(self.dir, "3.0.0", REV)
+
+    def test_validation_json_must_record_these_notices(self):
+        for change, reason in (
+            (lambda v: v.pop("third_party_notices"), "no third_party_notices record"),
+            (lambda v: v["third_party_notices"].update(sha256="0" * 64), "does not match"),
+            (lambda v: v["third_party_notices"].update(revision="b" * 40), "third_party_notices revision"),
+        ):
+            with self.subTest(reason=reason):
+                assets(self.dir)
+                value = json.loads((self.dir / "validation.json").read_text())
+                change(value)
+                (self.dir / "validation.json").write_text(json.dumps(value))
+                with self.assertRaisesRegex(ValueError, reason):
+                    R.check_assets(self.dir, "3.0.0", REV)
+
     def test_missing_daemon_or_extra_file_refuses(self):
         assets(self.dir)
         (self.dir / "locksmithd-linux-amd64").unlink()
@@ -154,6 +235,10 @@ class ReleaseNotes(unittest.TestCase):
         self.assertNotIn("darwin-amd64", text)
         self.assertIn("Intel Mac, build from source", text)
         self.assertIn("All six", text)
+        self.assertIn(
+            "`THIRD-PARTY-NOTICES.txt` carries the licenses and notices of the third-party code",
+            text,
+        )
 
     def test_release_notes_fit_in_a_github_release_body(self):
         # GitHub refuses a release body over 125,000 characters.

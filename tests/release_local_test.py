@@ -52,22 +52,43 @@ class FakeProducer:
 
     def verify(self, target, sums):
         self.verified.append(target.suffix)
-        entries = dict(reversed(line.split("  ")) for line in Path(sums).read_text().splitlines())
+        self.sums = Path(sums).read_text()
+        entries = dict(reversed(line.split("  ")) for line in self.sums.splitlines())
         ok = all(entries[n] == L.sha256(self.out / "targets" / target.suffix / n) for n in target.names())
         return {"accepted": ok, "wrong_revision_refused": target.suffix not in self.refuse}
+
+
+class FakeNotices:
+    """Writes a notices file the way scripts/third-party-notices.py does, outside --out."""
+
+    def __init__(self, where, revision=REV, fail=False):
+        self.where, self.revision, self.fail, self.calls = Path(where), revision, fail, 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.fail:
+            raise L.Failed("third-party notices exited 1: refused: some-crate 1.0.0: no license file")
+        self.where.mkdir(parents=True, exist_ok=True)
+        path = self.where / L.NOTICES
+        path.write_text(f"THIRD-PARTY NOTICES\nagent-locksmith 3.0.0, revision {self.revision}\n"
+                        f"Targets: a, b, c\nCrates: 2\n\nrun {self.calls}\n")
+        return path, {"crate_count": 2, "sha256": L.sha256(path), "revision": self.revision,
+                      "targets": ["a", "b", "c"], "bytes": path.stat().st_size}
 
 
 class ReleaseLocal(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.out = Path(self.tmp.name)
+        self.out = Path(self.tmp.name) / "out"
+        self.out.mkdir()
+        self.notices = FakeNotices(Path(self.tmp.name) / "work")
         self.logs = []
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_release(self, producer):
-        return L.release(self.out, REV, SOURCE, producer, log=self.logs.append)
+    def run_release(self, producer, notices=None):
+        return L.release(self.out, REV, SOURCE, producer, notices or self.notices, log=self.logs.append)
 
     def test_asset_names_are_release_yml_names(self):
         self.assertEqual(L.BINARIES, R.BINARIES)
@@ -96,14 +117,19 @@ class ReleaseLocal(unittest.TestCase):
         self.assertFalse([n for n in L.BINARIES if "darwin-amd64" in n])
 
     def test_complete_run_writes_assets_release_notes_accepts(self):
-        self.assertEqual(self.run_release(FakeProducer(self.out)), {})
+        producer = FakeProducer(self.out)
+        self.assertEqual(self.run_release(producer), {})
         assets = self.out / "assets"
         self.assertEqual({p.name for p in assets.iterdir()}, R.EXPECTED)
+        self.assertEqual(len(R.EXPECTED), 9)  # six binaries, notices, SHA256SUMS, validation.json
         lines = (assets / "SHA256SUMS").read_text().splitlines()
-        self.assertEqual([line.split("  ")[1] for line in lines], L.BINARIES)  # sorted, exactly six
+        self.assertEqual(len(lines), 7)
+        self.assertEqual([line.split("  ")[1] for line in lines], sorted([*L.BINARIES, L.NOTICES]))  # sorted
         for line in lines:
             digest, name = line.split("  ")
             self.assertEqual(hashlib.sha256((assets / name).read_bytes()).hexdigest(), digest)
+        self.assertEqual(producer.sums, (assets / "SHA256SUMS").read_text())  # each pair verified against these seven
+        self.assertEqual((assets / L.NOTICES).read_bytes(), (self.notices.where / L.NOTICES).read_bytes())
         R.check_assets(assets, "3.0.0", REV)  # what the publish step checks
         validation = json.loads((assets / "validation.json").read_text())
         self.assertEqual(validation["source"], SOURCE)
@@ -112,6 +138,43 @@ class ReleaseLocal(unittest.TestCase):
             self.assertEqual(entry["revision"], REV)
             self.assertTrue({"target", "sha256", "build_platform", "rustc", "smoke", "verify"} <= set(entry), name)
         self.assertEqual(validation["assets"]["locksmith-linux-arm64"]["smoke"]["method"], "qemu-user")
+        self.assertEqual(validation["third_party_notices"], {
+            "file": "THIRD-PARTY-NOTICES.txt", "sha256": L.sha256(assets / L.NOTICES), "revision": REV,
+            "targets": ["a", "b", "c"], "crate_count": 2, "generator": "scripts/third-party-notices.py"})
+
+    def test_a_notices_failure_is_named_and_leaves_no_checksums(self):
+        (self.out / "assets").mkdir()
+        (self.out / "assets" / "SHA256SUMS").write_text("stale\n")  # from an earlier run
+        notes = []
+        failures = L.produce(self.out, REV, SOURCE, FakeProducer(self.out), lambda: notes.append(1),
+                             FakeNotices(self.notices.where, fail=True), log=self.logs.append)
+        self.assertEqual(list(failures), ["third-party notices"])
+        self.assertIn("some-crate", failures["third-party notices"])
+        self.assertEqual(notes, [])
+        self.assertFalse((self.out / "assets").exists())
+        self.assertFalse((self.out / "notes.md").exists())
+        self.assertFalse(list(Path(self.tmp.name).rglob("SHA256SUMS")))
+
+    def test_notices_for_another_revision_or_with_a_wrong_summary_fail(self):
+        failures = self.run_release(FakeProducer(self.out), FakeNotices(self.notices.where, revision="b" * 40))
+        self.assertEqual(list(failures), ["third-party notices"])
+        self.assertIn("b" * 40, failures["third-party notices"])
+
+        def lying():
+            path, summary = self.notices()
+            return path, {**summary, "sha256": "0" * 64}
+        self.assertEqual(list(self.run_release(FakeProducer(self.out), lying)), ["third-party notices"])
+
+        def missing():
+            return self.notices.where / "nothing.txt", {}
+        self.assertEqual(list(self.run_release(FakeProducer(self.out), missing)), ["third-party notices"])
+        self.assertFalse(list(self.out.rglob("SHA256SUMS")))
+
+    def test_notices_and_a_failed_target_are_both_named(self):
+        failures = self.run_release(FakeProducer(self.out, fail={"darwin-arm64"}),
+                                    FakeNotices(self.notices.where, fail=True))
+        self.assertEqual(sorted(failures), ["darwin-arm64", "third-party notices"])
+        self.assertFalse((self.out / "assets").exists())
 
     def test_a_failed_target_is_named_and_leaves_no_checksums(self):
         (self.out / "assets").mkdir()
@@ -136,6 +199,9 @@ class ReleaseLocal(unittest.TestCase):
         third = FakeProducer(self.out)
         self.assertEqual(self.run_release(third), {})
         self.assertEqual((third.built, third.verified), ([], []))  # all verified: nothing redone
+        self.assertEqual(self.notices.calls, 3)  # the notices are regenerated every run
+        self.assertIn("run 3", (self.out / "assets" / L.NOTICES).read_text())
+        R.check_assets(self.out / "assets", "3.0.0", REV)
 
     def test_a_changed_binary_or_another_commit_is_rebuilt(self):
         self.run_release(FakeProducer(self.out))
@@ -144,7 +210,8 @@ class ReleaseLocal(unittest.TestCase):
         self.assertEqual(self.run_release(again), {})
         self.assertEqual(again.built, ["linux-amd64"])
         other = FakeProducer(self.out)
-        self.assertEqual(L.release(self.out, "f" * 40, SOURCE, other, log=self.logs.append), {})
+        self.assertEqual(L.release(self.out, "f" * 40, SOURCE, other, FakeNotices(self.notices.where, "f" * 40),
+                                   log=self.logs.append), {})
         self.assertEqual(len(other.built), 3)
 
 
@@ -187,7 +254,7 @@ class ReleaseLocal(unittest.TestCase):
             with self.assertRaises(L.Failed, msg=label):
                 L.platform_only(label)
         failures = L.produce(self.out, REV, SOURCE, FakeProducer(self.out, label="private-builder"), lambda: None,
-                             log=self.logs.append)
+                             self.notices, log=self.logs.append)
         self.assertEqual(list(failures), ["assemble"])
         self.assertNotIn("private-builder", failures["assemble"])
         self.assertFalse((self.out / "assets").exists())
@@ -218,12 +285,12 @@ class ReleaseLocal(unittest.TestCase):
         def notes():
             (self.out / "notes.md").write_text("partial")
             raise L.Failed("release notes exited 1")
-        failures = L.produce(self.out, REV, SOURCE, FakeProducer(self.out), notes, log=self.logs.append)
+        failures = L.produce(self.out, REV, SOURCE, FakeProducer(self.out), notes, self.notices, log=self.logs.append)
         self.assertEqual(list(failures), ["release notes"])
         self.assertFalse((self.out / "assets").exists())
         self.assertFalse((self.out / "notes.md").exists())
         self.assertFalse(list(self.out.rglob("SHA256SUMS")))
-        self.assertEqual(L.produce(self.out, REV, SOURCE, FakeProducer(self.out), lambda: None,
+        self.assertEqual(L.produce(self.out, REV, SOURCE, FakeProducer(self.out), lambda: None, self.notices,
                                    log=self.logs.append), {})
         self.assertTrue((self.out / "assets" / "SHA256SUMS").exists())
 

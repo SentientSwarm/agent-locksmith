@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, smoke-test and verify the six release assets for a commit, locally.
+"""Build, smoke-test and verify the release assets for a commit, locally.
 
   scripts/release-local.py --commit SHA --out DIR --mac USER@HOST [--ssh-option OPT ...]
       [--qemu PATH --arm64-root DIR]
@@ -22,14 +22,19 @@ Each pair is then smoke-tested on a host that runs it (the version, help,
 and scripts/verify-build.py's checks must accept it against SHA256SUMS and
 refuse it for a wrong revision.
 
+The clone's own scripts/third-party-notices.py writes THIRD-PARTY-NOTICES.txt
+(after cargo fetch --locked), every run (AGENT-416, ADR-0008). SHA256SUMS
+lists it with the six binaries, and validation.json records it.
+
 DIR (outside the source tree) holds:
   targets/SUFFIX/  each target's pair and record.json, kept between runs
-  assets/          the six binaries, SHA256SUMS and validation.json, written
-                   only once every target verifies
+  assets/          the six binaries, THIRD-PARTY-NOTICES.txt, SHA256SUMS and
+                   validation.json, written only once every target verifies
   notes.md         the commit's CHANGELOG section, from its release-notes.py
 
 A rerun reuses a target whose record is verified for this commit and whose
-files still match it. Exit 0 when all six verify and the notes are written.
+files still match it. Exit 0 when all six verify, the notices are written and
+the notes are written.
 Otherwise exit 1, naming each failed target or step, with no assets/ (so no
 SHA256SUMS) and no notes.md. validation.json names each build platform, never
 a host name.
@@ -59,6 +64,10 @@ TOOLCHAIN = "1.94.0"
 BUILD_TIMEOUT = 3600
 STEP_TIMEOUT = 600
 ROLES = ("locksmith", "locksmithd")
+NOTICES = "THIRD-PARTY-NOTICES.txt"
+NOTICES_STEP = "third-party notices"
+NOTICES_GENERATOR = "scripts/third-party-notices.py"
+NOTICES_TIMEOUT = 1200  # the generator allows 300 s for each of three cargo metadata calls
 
 
 class Target:
@@ -334,8 +343,26 @@ def platform_only(label):
     return text
 
 
-def assemble(out, records, source):
-    """Write assets/ from verified records, all at once."""
+def check_notices(path, summary, commit):
+    """The generator's file and summary agree and name this commit; returns the record."""
+    path = Path(path)
+    if not path.is_file():
+        raise Failed(f"{NOTICES} was not written")
+    digest = sha256(path)
+    if summary.get("sha256") != digest:
+        raise Failed(f"{NOTICES} does not match the generator's summary")
+    if summary.get("revision") != commit:
+        raise Failed(f"{NOTICES} is for revision {summary.get('revision')}, not {commit}")
+    count = summary.get("crate_count")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        raise Failed(f"{NOTICES} summary has no crate count")
+    return {"file": NOTICES, "sha256": digest, "revision": commit, "targets": list(summary.get("targets") or []),
+            "crate_count": count, "generator": NOTICES_GENERATOR}
+
+
+def assemble(out, records, source, notices):
+    """Write assets/ from verified records and the notices, all at once."""
+    path, notices_record = notices
     hashes = {name: digest for r in records.values() for name, digest in r["files"].items()}
     if sorted(hashes) != BINARIES:
         raise Failed("the records do not name exactly the six binaries")
@@ -347,6 +374,10 @@ def assemble(out, records, source):
             shutil.copy2(out / "targets" / record["suffix"] / name, staging / name)
             if sha256(staging / name) != digest:
                 raise Failed(f"{name} changed while assembling")
+    shutil.copy2(path, staging / NOTICES)
+    if sha256(staging / NOTICES) != notices_record["sha256"]:
+        raise Failed(f"{NOTICES} changed while assembling")
+    hashes[NOTICES] = notices_record["sha256"]
     validation = {
         "source": source,
         "recipe": "scripts/release-local.py (local build; GitHub Actions not used)",
@@ -356,6 +387,7 @@ def assemble(out, records, source):
                                     "result": r["smoke"]["result"]},
                           "verify": r["verify"]}
                    for r in records.values() for name in r["files"]},
+        "third_party_notices": notices_record,
     }
     (staging / "validation.json").write_text(json.dumps(validation, indent=1, sort_keys=True) + "\n")
     (staging / "SHA256SUMS").write_text(sums_text(hashes))  # last: its presence means complete
@@ -367,11 +399,23 @@ def progress(line):
     print(line, file=sys.stderr, flush=True)
 
 
-def release(out, commit, source, producer, targets=TARGETS, log=progress):
-    """Produce every target, verify each against SHA256SUMS, then write assets/."""
+def release(out, commit, source, producer, notices, targets=TARGETS, log=progress):
+    """Write the notices, produce every target, verify each against SHA256SUMS, then write assets/.
+
+    notices() returns (path, summary) from the commit's third-party-notices.py;
+    it runs every time, so a rerun regenerates it while reusing verified targets.
+    """
     out = Path(out)
     discard_outputs(out)
-    records, failures = {}, {}
+    records, failures, notices_done = {}, {}, None
+    log(f"{NOTICES_STEP}: generating")
+    try:
+        path, summary = notices()
+        notices_done = (Path(path), check_notices(path, summary, commit))
+        log(f"{NOTICES_STEP}: {summary['crate_count']} crates")
+    except (Failed, ValueError, OSError, KeyError, TypeError) as error:
+        failures[NOTICES_STEP] = str(error)
+        log(f"{NOTICES_STEP}: FAILED: {error}")
     for target in targets:
         record = load_record(out, target, commit)
         if record and record["state"] in ("smoked", "verified"):
@@ -389,6 +433,7 @@ def release(out, commit, source, producer, targets=TARGETS, log=progress):
     if failures:
         return failures
     hashes = {name: d for r in records.values() for name, d in r["files"].items()}
+    hashes[NOTICES] = notices_done[1]["sha256"]  # the seven-line SHA256SUMS each pair verifies against
     with tempfile.TemporaryDirectory() as scratch:
         sums = Path(scratch) / "SHA256SUMS"
         sums.write_text(sums_text(hashes))
@@ -409,14 +454,14 @@ def release(out, commit, source, producer, targets=TARGETS, log=progress):
             log(f"{target.suffix}: verified against SHA256SUMS")
     if failures:
         return failures
-    assemble(out, records, source)
+    assemble(out, records, source, notices_done)
     return {}
 
 
-def produce(out, commit, source, producer, notes, log=progress):
+def produce(out, commit, source, producer, notes, notices, log=progress):
     """release(), then the notes; any failure leaves nothing publishable."""
     try:
-        failures = release(out, commit, source, producer, log=log)
+        failures = release(out, commit, source, producer, notices, log=log)
         if not failures:
             notes()
     except (Failed, ValueError, OSError) as error:
@@ -526,11 +571,23 @@ def driver_main(argv):
                             {"local": sys.executable, "mac": args.mac_python},
                             args.qemu and args.qemu.resolve(), args.arm64_root and args.arm64_root.resolve())
 
+        def notices():  # from the commit's own Cargo.lock and third-party-notices.py
+            local = hosts["local"]
+            run(["cargo", f"+{TOOLCHAIN}", "fetch", "--locked"], cwd=src, env=local.env,
+                what=f"{NOTICES_STEP}: cargo fetch")
+            path = work / NOTICES
+            text = run([sys.executable, "-B", str(src / NOTICES_GENERATOR), "--out", str(path)], cwd=src,
+                       env=local.env, timeout=NOTICES_TIMEOUT, what=NOTICES_STEP)
+            try:
+                return path, json.loads(text.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                raise Failed(f"{NOTICES_STEP} gave no summary") from None
+
         def notes():  # from the commit's own CHANGELOG and release-notes.py
             run([sys.executable, "-B", str(src / "scripts/release-notes.py"), "--assets", str(out / "assets"),
                  "--ref", f"refs/tags/v{source['version']}", "--revision", commit,
                  "--out", str(out / "notes.md")], what="release notes")
-        failures = produce(out, commit, source, producer, notes)
+        failures = produce(out, commit, source, producer, notes, notices)
     except (Failed, ValueError, OSError) as error:
         failures = {"setup": str(error)}
         discard_outputs(out)
