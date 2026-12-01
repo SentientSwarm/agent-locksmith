@@ -55,7 +55,7 @@ forward. Read Upgrading, below, before you install it.
   method policy, the write probe and route request policies.
 - `metadata.service` now accepts only `codex`, `github`, `linear` or
   `slack`, and only on HTTP routes. A seed catalog that sets any other value
-  stops the daemon at startup, and `tool put` or `model put` with one returns
+  stops the daemon when the daemon applies that catalog, and `tool put` or `model put` with one returns
   400 `invalid_metadata`. Before upgrading, check custom seed catalogs and
   existing routes for other values and remove them.
 - The `/skill` frontmatter moved `version` under `metadata` and dropped
