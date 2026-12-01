@@ -97,6 +97,78 @@ def binary_arch(path, target):
         raise ValueError('binary_architecture_mismatch')
 
 
+def shared_libraries(path):
+    """The shared libraries a program asks for at load time, in file order (AGENT-425 F-007).
+
+    ELF64 little-endian: the DT_NEEDED names. 64-bit little-endian Mach-O: the
+    install names of LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB and
+    the two rarer load kinds (lazy, upward). Anything else, including a fat
+    Mach-O or a truncated file, raises ValueError('not_a_supported_binary').
+    """
+    data = Path(path).read_bytes()
+    try:
+        if data[:6] == b'\x7fELF\x02\x01':
+            return _elf_needed(data)
+        if data[:4] == b'\xcf\xfa\xed\xfe':
+            return _macho_dylibs(data)
+    except (struct.error, IndexError, ValueError):
+        pass
+    raise ValueError('not_a_supported_binary')
+
+
+def _cstring(data, start, end):
+    if not 0 <= start < end <= len(data):
+        raise ValueError('offset outside the file')
+    stop = data.index(b'\0', start, end)
+    return data[start:stop].decode('utf-8')
+
+
+def _elf_needed(data):
+    phoff, = struct.unpack_from('<Q', data, 32)
+    phentsize, phnum = struct.unpack_from('<HH', data, 54)
+    loads, dynamic = [], None
+    for i in range(phnum):
+        kind, _, offset, vaddr, _, filesz, _, _ = struct.unpack_from('<IIQQQQQQ', data, phoff + i * phentsize)
+        if kind == 1:
+            loads.append((vaddr, offset, filesz))
+        elif kind == 2:
+            dynamic = (offset, filesz)
+    if dynamic is None:  # statically linked: asks for nothing
+        return []
+    needed, strtab = [], None
+    for at in range(dynamic[0], dynamic[0] + dynamic[1] - 15, 16):
+        tag, value = struct.unpack_from('<qQ', data, at)
+        if tag == 0:
+            break
+        if tag == 1:
+            needed.append(value)
+        elif tag == 5:
+            strtab = value
+    if not needed:
+        return []
+    if strtab is None:
+        raise ValueError('DT_NEEDED without DT_STRTAB')
+    base = next((offset + strtab - vaddr for vaddr, offset, size in loads if vaddr <= strtab < vaddr + size), None)
+    if base is None:
+        raise ValueError('DT_STRTAB is in no loadable segment')
+    return [_cstring(data, base + n, len(data)) for n in needed]
+
+
+def _macho_dylibs(data):
+    ncmds, = struct.unpack_from('<I', data, 16)
+    kinds = {0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023}
+    names, at = [], 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from('<II', data, at)
+        if size < 8 or at + size > len(data):
+            raise ValueError('bad load command')
+        if cmd in kinds:
+            name, = struct.unpack_from('<I', data, at + 8)
+            names.append(_cstring(data, at + name, at + size))
+        at += size
+    return names
+
+
 def flags(target):
     values = ['+1.94.0', 'build', '--locked', '--release', '--bins', '--target', target]
     if TARGETS[target][0] == 'Darwin':

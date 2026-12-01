@@ -67,6 +67,7 @@ ROLES = ("locksmith", "locksmithd")
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 NOTICES_STEP = "third-party notices"
 NOTICES_GENERATOR = "scripts/third-party-notices.py"
+BUILD_ENV = "AWS_LC_SYS_USE_SYSTEM=0"  # AGENT-425 C8: never link a system AWS-LC (builds on the Mac run in its login environment)
 NOTICES_TIMEOUT = 1200  # the generator allows 300 s for each of three cargo metadata calls
 
 
@@ -106,6 +107,38 @@ def cargo_args(target):
     args = C.flags(target.triple)
     args[1] = target.builder  # "build" or "zigbuild"
     return args
+
+
+def build_command(target):
+    """The build command, with the environment setting in the string itself so it reaches every host."""
+    return " ".join([BUILD_ENV, *(shlex.quote(a) for a in ["cargo", *cargo_args(target)])])
+
+
+# AGENT-425 C7: the shared libraries each target's binaries may ask for, measured on the 3.0.0 assets.
+# A binary may use a subset. Anything else (libcrypto, libssl, a system AWS-LC) is a binary that
+# would not start on a machine without it.
+LINKAGE_ALLOWLIST = {
+    "x86_64-unknown-linux-gnu": {"libgcc_s.so.1", "libm.so.6", "libc.so.6", "ld-linux-x86-64.so.2"},
+    "aarch64-unknown-linux-gnu": {"libm.so.6", "libc.so.6", "ld-linux-aarch64.so.1", "libpthread.so.0",
+                                  "libdl.so.2"},
+    "aarch64-apple-darwin": {"/System/Library/Frameworks/Security.framework/Versions/A/Security",
+                             "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                             "/usr/lib/libiconv.2.dylib", "/usr/lib/libSystem.B.dylib"},
+}
+
+
+def check_linkage(path, target):
+    """The binary's shared-library list; a library outside the target's allowlist refuses it."""
+    path = Path(path)
+    try:
+        libraries = C.shared_libraries(path)
+    except ValueError:
+        raise Failed(f"{path.name} is not a binary whose shared libraries can be read") from None
+    allowed = LINKAGE_ALLOWLIST[target.triple]
+    extra = [name for name in libraries if name not in allowed]
+    if extra:
+        raise Failed(f"{path.name} links {', '.join(extra)}, outside the {target.suffix} allowlist")
+    return libraries
 
 
 def sums_text(hashes):
@@ -251,7 +284,7 @@ class Producer:
         wrap = self.wrap(target)
         work = self.prepare(host)
         tdir = f"{work}/target-{target.suffix}"
-        command = " ".join(shlex.quote(a) for a in ["cargo", *cargo_args(target)])
+        command = build_command(target)
         started = time.monotonic()
         host.sh(f"cd {shlex.quote(work)}/src && CARGO_TARGET_DIR={shlex.quote(tdir)} {command}",
                 timeout=BUILD_TIMEOUT, what=f"{target.suffix} build")
@@ -261,16 +294,18 @@ class Producer:
         shutil.rmtree(local, ignore_errors=True)
         pair = f"{work}/pair-{target.suffix}"
         host.sh(capture_script(tdir, target, pair), what="capture")
+        libraries = {}
         for name in target.names():
             host.get(f"{pair}/{name}", local / name)
             C.binary_arch(local / name, target.triple)
+            libraries[name] = check_linkage(local / name, target)
         smoke = self.helper(host, work, target, "smoke", pair, wrap)
         return {
             "state": "smoked", "target": target.triple, "suffix": target.suffix,
             "revision": self.commit, "version": self.version,
             "files": {name: sha256(local / name) for name in target.names()},
             "build": {"host": host.label(), "builder": f"cargo {target.builder}", "command": command,
-                      "rustc": rustc.strip(), "seconds": seconds},
+                      "rustc": rustc.strip(), "seconds": seconds, "shared_libraries": libraries},
             "smoke": {"method": target.smoke, "host": host.label(), "wrapper": Path(wrap[0]).name if wrap else None,
                       "result": smoke},
         }
@@ -324,6 +359,8 @@ def load_record(out, target, commit):
         return None
     if record.get("revision") != commit or record.get("files") != files:
         return None
+    if not isinstance((record.get("build") or {}).get("shared_libraries"), dict):
+        return None  # built before the linkage check: unverified, so rebuilt
     return record
 
 
@@ -389,6 +426,8 @@ def assemble(out, records, source, notices):
         "recipe": "scripts/release-local.py (local build; GitHub Actions not used)",
         "assets": {name: {"target": r["target"], "sha256": r["files"][name], "revision": r["revision"],
                           "build_platform": platform_only(r["build"]["host"]), "rustc": r["build"]["rustc"],
+                          "build": {"command": r["build"]["command"],
+                                    "shared_libraries": r["build"]["shared_libraries"][name]},
                           "smoke": {"method": r["smoke"]["method"], "platform": platform_only(r["smoke"]["host"]),
                                     "result": r["smoke"]["result"]},
                           "verify": r["verify"]}

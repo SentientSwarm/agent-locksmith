@@ -5,6 +5,7 @@ import importlib.util
 import json
 import platform
 import socket
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -29,6 +30,41 @@ REV = "c" * 40
 SOURCE = {"version": "3.0.0", "revision": REV, "tree": "d" * 40, "lock_sha256": "e" * 64}
 
 
+def elf64(needed, machine=62):
+    """Minimal little-endian ELF64 with a PT_LOAD and a PT_DYNAMIC naming `needed` as DT_NEEDED."""
+    strings = b"\0" + b"".join(n.encode() + b"\0" for n in needed)
+    offsets, at = [], 1
+    for n in needed:
+        offsets.append(at)
+        at += len(n) + 1
+    dyn_at = 64 + 56 * 2
+    str_at = dyn_at + 16 * (len(needed) + 2)  # DT_NEEDED..., DT_STRTAB, DT_NULL, then the string table
+    entries = [(1, o) for o in offsets] + [(5, 0x400000 + str_at), (0, 0)]
+    dynamic = b"".join(struct.pack("<qQ", t, v) for t, v in entries)
+    size = str_at + len(strings)
+    header = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + struct.pack("<HHIQQQIHHHHHH", 3, machine, 1, 0, 64, 0, 0, 64, 56, 2, 0, 0, 0)
+    load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, size, size, 0x1000)
+    dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_at, 0x400000 + dyn_at, 0x400000 + dyn_at, len(dynamic), len(dynamic), 8)
+    return header + load + dyn + dynamic + strings
+
+
+def macho64(dylibs, cputype=0x100000c, kind=0xC):
+    """Minimal little-endian 64-bit Mach-O naming `dylibs` as load-dylib commands of `kind`."""
+    commands = b""
+    for name in dylibs:
+        body = name.encode() + b"\0"
+        size = (24 + len(body) + 7) // 8 * 8
+        commands += struct.pack("<IIIIII", kind, size, 24, 2, 0x10000, 0x10000) + body.ljust(size - 24, b"\0")
+    return struct.pack("<IIIIIIII", 0xFEEDFACF, cputype, 0, 2, len(dylibs), len(commands), 0, 0) + commands
+
+
+LIBRARIES = {  # what each target's FakeProducer binaries link: inside the allowlist
+    "x86_64-unknown-linux-gnu": ["libc.so.6", "libm.so.6"],
+    "aarch64-unknown-linux-gnu": ["libc.so.6", "libm.so.6"],
+    "aarch64-apple-darwin": ["/usr/lib/libSystem.B.dylib"],
+}
+
+
 class FakeProducer:
     """Writes stand-in binaries the way a real build captures them."""
 
@@ -46,8 +82,9 @@ class FakeProducer:
             (local / name).write_bytes(f"{name} {REV}".encode())
         return {"state": "smoked", "target": target.triple, "suffix": target.suffix, "revision": REV,
                 "version": "3.0.0", "files": {n: L.sha256(local / n) for n in target.names()},
-                "build": {"host": self.label, "rustc": "rustc 1.94.0", "builder": "cargo build", "command": "c",
-                          "seconds": 1},
+                "build": {"host": self.label, "rustc": "rustc 1.94.0", "builder": "cargo build",
+                          "command": L.build_command(target), "seconds": 1,
+                          "shared_libraries": {n: LIBRARIES[target.triple] for n in target.names()}},
                 "smoke": {"method": target.smoke, "host": self.label, "wrapper": None, "result": {"checks": {}}}}
 
     def verify(self, target, sums):
@@ -106,6 +143,8 @@ class ReleaseLocal(unittest.TestCase):
             self.assertEqual(args[:2], ["+1.94.0", target.builder])
             self.assertIn("--locked", args)
             self.assertIn("--release", args)
+            # AGENT-425 C8: the setting is in the command string itself, so it reaches the Mac over SSH
+            self.assertTrue(L.build_command(target).startswith("AWS_LC_SYS_USE_SYSTEM=0 cargo +1.94.0 "), target.triple)
             self.assertEqual(args[args.index("--target") + 1], target.triple)
         smoke = {t.suffix: t.smoke for t in L.TARGETS}
         self.assertEqual(smoke, {"linux-amd64": "native", "linux-arm64": "qemu-user",
@@ -221,6 +260,21 @@ class ReleaseLocal(unittest.TestCase):
         self.assertEqual(len(other.built), 3)
 
 
+    def test_a_verified_record_without_the_shared_library_list_is_rebuilt(self):
+        # AGENT-425 F-007: a record from before the linkage check is unverified, not reused.
+        self.run_release(FakeProducer(self.out))
+        path = self.out / "targets" / "linux-arm64" / "record.json"
+        record = json.loads(path.read_text())
+        del record["build"]["shared_libraries"]
+        path.write_text(json.dumps(record))
+        again = FakeProducer(self.out)
+        self.assertEqual(self.run_release(again), {})
+        self.assertEqual(again.built, ["linux-arm64"])
+        text = (self.out / "assets" / "validation.json").read_text()
+        entry = json.loads(text)["assets"]["locksmithd-linux-arm64"]
+        self.assertEqual(entry["build"]["shared_libraries"], LIBRARIES["aarch64-unknown-linux-gnu"])
+        self.assertTrue(entry["build"]["command"].startswith("AWS_LC_SYS_USE_SYSTEM=0 cargo "))
+
     def test_capture_script_quotes_every_path(self):
         # Output-derived paths reach a shell; a space or $ in them must not split or expand.
         work = self.out / "odd dir $HOME;x"
@@ -309,6 +363,94 @@ class ReleaseLocal(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertFalse((self.out / "assets").exists())
         self.assertFalse((self.out / "notes.md").exists())
+
+
+class Linkage(unittest.TestCase):
+    """AGENT-425 F-007: the shared-library reader and the per-target allowlist, on crafted bytes."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def target(self, suffix):
+        return next(t for t in L.TARGETS if t.suffix == suffix)
+
+    def write(self, name, data):
+        path = self.dir / name
+        path.write_bytes(data)
+        return path
+
+    def test_an_elf_inside_the_allowlist_is_accepted(self):
+        path = self.write("locksmithd-linux-amd64", elf64(["libgcc_s.so.1", "libc.so.6"]))
+        self.assertEqual(L.C.shared_libraries(path), ["libgcc_s.so.1", "libc.so.6"])
+        self.assertEqual(L.check_linkage(path, self.target("linux-amd64")), ["libgcc_s.so.1", "libc.so.6"])
+
+    def test_an_elf_with_libcrypto_is_refused_by_name(self):
+        path = self.write("locksmithd-linux-amd64", elf64(["libc.so.6", "libcrypto.so.3"]))
+        with self.assertRaises(L.Failed) as caught:
+            L.check_linkage(path, self.target("linux-amd64"))
+        self.assertEqual(str(caught.exception),
+                         "locksmithd-linux-amd64 links libcrypto.so.3, outside the linux-amd64 allowlist")
+
+    def test_each_target_has_its_own_allowlist(self):
+        # libpthread is allowed on arm64 only
+        path = self.write("locksmith-linux-arm64", elf64(["libc.so.6", "libpthread.so.0"], machine=183))
+        self.assertEqual(L.check_linkage(path, self.target("linux-arm64")), ["libc.so.6", "libpthread.so.0"])
+        with self.assertRaises(L.Failed):
+            L.check_linkage(path, self.target("linux-amd64"))
+
+    def test_a_static_elf_asks_for_nothing(self):
+        self.assertEqual(L.check_linkage(self.write("locksmith-linux-amd64", elf64([])), self.target("linux-amd64")), [])
+
+    def test_a_macho_inside_the_allowlist_is_accepted(self):
+        path = self.write("locksmith-darwin-arm64", macho64(
+            ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Security.framework/Versions/A/Security"]))
+        self.assertEqual(L.check_linkage(path, self.target("darwin-arm64")),
+                         ["/usr/lib/libSystem.B.dylib",
+                          "/System/Library/Frameworks/Security.framework/Versions/A/Security"])
+
+    def test_a_macho_with_a_homebrew_libcrypto_is_refused_by_name(self):
+        path = self.write("locksmithd-darwin-arm64", macho64(
+            ["/usr/lib/libSystem.B.dylib", "/opt/homebrew/opt/aws-lc/lib/libcrypto.dylib"]))
+        with self.assertRaises(L.Failed) as caught:
+            L.check_linkage(path, self.target("darwin-arm64"))
+        self.assertEqual(str(caught.exception), "locksmithd-darwin-arm64 links /opt/homebrew/opt/aws-lc/lib/libcrypto.dylib, "
+                                                "outside the darwin-arm64 allowlist")
+
+    def test_weak_and_reexported_dylibs_are_read_too(self):
+        for kind in (0x80000018, 0x8000001F):
+            path = self.write("locksmith-darwin-arm64", macho64(["/opt/x/libcrypto.dylib"], kind=kind))
+            self.assertEqual(L.C.shared_libraries(path), ["/opt/x/libcrypto.dylib"])
+            with self.assertRaises(L.Failed):
+                L.check_linkage(path, self.target("darwin-arm64"))
+
+    def test_anything_else_raises(self):
+        for name, data in (("text", b"#!/bin/sh\necho hi\n"), ("empty", b""), ("short elf", elf64(["libc.so.6"])[:70]),
+                           ("fat macho", b"\xca\xfe\xba\xbe" + b"\0" * 60)):
+            path = self.write(name, data)
+            with self.assertRaises(ValueError, msg=name):
+                L.C.shared_libraries(path)
+            with self.assertRaises(L.Failed, msg=name):
+                L.check_linkage(path, self.target("linux-amd64"))
+
+    def test_a_refused_binary_fails_the_target_and_no_assets(self):
+        class Linking(FakeProducer):
+            def build_and_smoke(self, target):
+                record = super().build_and_smoke(target)
+                if target.suffix == "linux-amd64":
+                    path = self.out / "targets" / target.suffix / "locksmithd-linux-amd64"
+                    path.write_bytes(elf64(["libcrypto.so.3"]))
+                    L.check_linkage(path, target)
+                return record
+        out = self.dir / "out"
+        out.mkdir()
+        failures = L.release(out, REV, SOURCE, Linking(out), FakeNotices(self.dir / "work"), log=lambda line: None)
+        self.assertEqual(list(failures), ["linux-amd64"])
+        self.assertIn("libcrypto.so.3", failures["linux-amd64"])
+        self.assertFalse((out / "assets").exists())
 
 
 if __name__ == "__main__":
