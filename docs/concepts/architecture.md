@@ -113,9 +113,10 @@ See [egress and inspection](egress-and-inspection.md) for what
 each egress mode enforces and what content inspection can and cannot catch.
 
 Steps 1–11 happen per request. Discovery (`/tools`, `/models`) and the
-skills (`/skill`, `/skill/{name}`) are not part of this flow. They read
-at most the catalog (`/skill/{name}` reads nothing) and never contact an
-upstream or resolve a credential (see
+skills (`/skill`, `/skill/{name}`) are not part of this flow. Authenticated
+discovery reads the agent's admission snapshot from SQLite
+(`src/registrations/admission.rs`); `/skill/{name}` reads nothing. None of
+them contacts an upstream or resolve a credential (see
 [Agent guidance and service skills](#agent-guidance-and-service-skills-agent-414)).
 The audit row is the operator's
 single source of truth for who-called-what-when. `/tools`, `/models` and
@@ -400,8 +401,9 @@ decides which service a route fronts.
   `SKILL.md` plus `references/`). `skills/locksmith-{codex,github,linear,slack}/`
   are the service skills. All follow the Agent Skills format, checked by
   `qa/tests/test_skills.py`. The binary embeds them with `include_str!`
-  (`src/skill.rs:10`, `src/skill.rs:24`); no agent-facing text lives under
-  `src/`.
+  (`src/skill.rs:10`, `src/skill.rs:24`). The personalized `/skill` also
+  renders short generated sections from `src/skill/personal.rs`: the route
+  list, call recipes and native diagnosis.
 - **The service resolver** (`Service::effective`,
   `src/registrations/service.rs:89`) names an `http` route's service. An
   explicit `metadata.service` wins. Otherwise the upstream host decides

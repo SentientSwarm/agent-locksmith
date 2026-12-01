@@ -337,6 +337,10 @@ Every refused operation returns `403 request_not_allowed` and writes a
   change.
 - **Policy paths are case-sensitive.** `example-org` doesn't match
   `Example-Org`. Spell the organization as GitHub does.
+- **Deny rules can't name an owner or repo.** GitHub ignores case in owner
+  and repo names, so `/repos/EXAMPLE-ORG/x` reaches `example-org/x`. Write `*`
+  in those segments of a deny rule. GitHub matches its fixed path words
+  (`repos`, `hooks`, `pulls`) case-sensitively, so those are safe.
 - **Two different `403`s.** Locksmith's carries `error.code`. GitHub's carries
   `message`. It means the token lacks a permission or SSO authorization, or
   hit a rate limit. Rate limits can also return `429`.

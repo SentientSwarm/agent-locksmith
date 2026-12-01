@@ -32,7 +32,10 @@ guidance: inline, by a separate fetch, or both?
 **`skills/` is the single source of agent guidance.** Every agent-facing text
 lives in a top-level `skills/` directory, one directory per skill, in the
 Agent Skills format (a `SKILL.md` with `name`, `description`, `license` and
-`metadata.version` frontmatter). Nothing agent-facing stays under `src/`. The
+`metadata.version` frontmatter). The skill documents stay out of `src/`. The
+personalized `/skill` adds short generated sections from
+`src/skill/personal.rs` (the route list, the HTTP and native call recipes and
+native diagnosis commands), because they name the agent's own routes. The
 binary embeds the files at build time with `include_str!`: the generic skill
 from `skills/locksmith/SKILL.md` plus its `references/` (`src/skill.rs:10`),
 and each service skill from `skills/locksmith-<service>/SKILL.md`
@@ -134,7 +137,8 @@ and the repo file at that tag is the same text. Every version bump edits
 
 The personalized `/skill` grows with each service an agent can reach. Each
 service's skill is inlined once, however many of that service's routes the agent
-has, and the 1,500-line test bounds the worst case today. A long skill costs
+has. The 1,500-line test covers one route per service, not the worst case: the
+route list and call recipes still grow by a few lines per route. A long skill costs
 every agent that reaches the service, so service skills stay short and push
 detail to examples.
 

@@ -999,6 +999,13 @@ forward. Read Upgrading, below, before you install it.
 
 ### Changed
 
+- Dependency security updates (AGENT-425): rustls 0.23.46, rustls-webpki
+  0.103.17, h2 0.4.21, url 2.5.9 and webpki-roots 1.0.12 clear eleven RUSTSEC
+  advisories in shipped crates. webpki-roots 1.0.12 removes 24 public root
+  certificates, including DigiCert Global Root CA and COMODO Certification
+  Authority. An upstream whose chain ends only at a removed root now fails
+  TLS, so check public upstreams before upgrading. A private CA added with
+  `tls.upstream_ca_bundle` is unaffected.
 - The seed catalog (2.3.0) no longer ships the `lf-scan` sidecar
   (AGENT-256); inline inspection replaces it. Removing a seed entry never
   deletes a row, so a deployment that seeded it keeps the registration.
