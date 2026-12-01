@@ -124,6 +124,11 @@ cargo test --test admin_https_mtls_e2e_test
 cargo test --test proxy_suite streaming_passthrough_test::  # one module of a suite
 cargo test path::to::module::test_name                 # for unit tests in src/
 
+# Python contract tests in tests/*.py (release, license, doc checks): neither
+# ci.yml nor ci-local.py runs them, so run the ones your change touches by hand.
+# Those reading ci.yml need `uv run --with pyyaml`; *_live_test.py needs its env.
+uv run --with pyyaml python3 tests/release_workflow_test.py
+
 # Audit-write benchmark (criterion)
 cargo bench --bench audit_write_bench
 
