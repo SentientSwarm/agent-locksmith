@@ -5,6 +5,7 @@ edition = "2024"
 description = "Secure proxy for AI agent tool access with credential injection"
 license = "MIT"
 repository = "https://github.com/SentientSwarm/agent-locksmith"
+publish = false
 # Test binaries are listed below; see docs/development/local-ci.md#test-binaries.
 autotests = false
 
