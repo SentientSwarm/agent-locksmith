@@ -1,0 +1,16 @@
+{
+  "crates": {
+    "asn1-rs-impl": {
+      "license_texts": ["MIT", "Apache-2.0"]
+    },
+    "crc-catalog": {
+      "license_texts": ["MIT", "Apache-2.0"]
+    },
+    "locksmith-mcp-transport": {
+      "repo_license": true
+    },
+    "rmcp": {
+      "note": "agent-locksmith modified four files of this SDK (see crates/mcp-transport/vendor/ownership.patch); each modified file carries a notice of the change."
+    }
+  }
+}
