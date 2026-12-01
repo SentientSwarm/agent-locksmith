@@ -16,9 +16,9 @@
 
 - Dependency updates with security fixes (AGENT-425). sqlx moves to 0.9, which bundles SQLite
   3.54.1 (3.0.0 bundled 3.46.0). tokio is no longer pinned to an exact version, and tokio, hyper
-  and the TLS, URL and PEM libraries are updated. The YAML library is replaced by `serde_norway`
-  and PEM files are read through `rustls-pki-types`, because the crates they replace are
-  unmaintained.
+  and the HTTPS server library (`axum-server`) are updated. The YAML library is replaced by
+  `serde_norway` and PEM files are read through `rustls-pki-types`, because the crates they
+  replace are unmaintained.
 - Release builds never link a system AWS-LC. `scripts/release-local.py` builds with
   `AWS_LC_SYS_USE_SYSTEM=0` and refuses a program that links a shared library outside a fixed
   per-target list, so a release built on a host with its own AWS-LC still starts on any machine.
