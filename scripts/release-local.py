@@ -91,6 +91,12 @@ class Failed(Exception):
     """A step refused; the message is short and carries no secrets."""
 
 
+
+def generator_env(env: dict) -> dict:
+    """The notices generator's environment: its cargo metadata and rustc sysroot use the pinned toolchain."""
+    return {**env, "RUSTUP_TOOLCHAIN": TOOLCHAIN}
+
+
 def sha256(path):
     with Path(path).open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
@@ -577,7 +583,7 @@ def driver_main(argv):
                 what=f"{NOTICES_STEP}: cargo fetch")
             path = work / NOTICES
             text = run([sys.executable, "-B", str(src / NOTICES_GENERATOR), "--out", str(path)], cwd=src,
-                       env=local.env, timeout=NOTICES_TIMEOUT, what=NOTICES_STEP)
+                       env=generator_env(local.env), timeout=NOTICES_TIMEOUT, what=NOTICES_STEP)
             try:
                 return path, json.loads(text.strip().splitlines()[-1])
             except (ValueError, IndexError):

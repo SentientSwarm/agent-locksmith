@@ -142,6 +142,12 @@ class ReleaseLocal(unittest.TestCase):
             "file": "THIRD-PARTY-NOTICES.txt", "sha256": L.sha256(assets / L.NOTICES), "revision": REV,
             "targets": ["a", "b", "c"], "crate_count": 2, "generator": "scripts/third-party-notices.py"})
 
+    def test_the_notices_generator_runs_on_the_pinned_toolchain(self):
+        env = L.generator_env({"PATH": "/x"})
+        self.assertEqual(env, {"PATH": "/x", "RUSTUP_TOOLCHAIN": L.TOOLCHAIN})
+        source = (ROOT / "scripts" / "release-local.py").read_text()
+        self.assertIn("str(src / NOTICES_GENERATOR), \"--out\", str(path)], cwd=src,\n                       env=generator_env(local.env)", source)
+
     def test_a_notices_failure_is_named_and_leaves_no_checksums(self):
         (self.out / "assets").mkdir()
         (self.out / "assets" / "SHA256SUMS").write_text("stale\n")  # from an earlier run
