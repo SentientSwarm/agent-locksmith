@@ -35,9 +35,11 @@ The native build keeps the usual `target/release` layout and is the same on ever
 build host:
 
 ```sh
-cargo +1.94.0 build --locked --release --bins
+AWS_LC_SYS_USE_SYSTEM=0 cargo +1.94.0 build --locked --release --bins
 # binaries: target/release/{locksmith,locksmithd}
 ```
+
+`AWS_LC_SYS_USE_SYSTEM=0` stops aws-lc-sys from linking a system AWS-LC that machines without it lack.
 
 The manifest keeps symbols in release build-time artifacts
 (`[profile.release.build-override] strip = false`). It applies only to host build
@@ -49,7 +51,7 @@ With Rust 1.94.0, target support and dependencies already cached, the
 explicit-target macOS ARM64 command is:
 
 ```sh
-cargo +1.94.0 build --locked --offline --release --bins \
+AWS_LC_SYS_USE_SYSTEM=0 cargo +1.94.0 build --locked --offline --release --bins \
   --target aarch64-apple-darwin
 # binaries: target/aarch64-apple-darwin/release/{locksmith,locksmithd}
 ```
