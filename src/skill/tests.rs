@@ -55,6 +55,19 @@ const BASE_PERSONALIZED_SHA256: &str =
 const BASE_PERSONAL_RENDER_SHA256: &str =
     "49cb1f229acf80abb01aeae0c32e965eb36ac5e419e239aac769f4b1b0b76331";
 
+/// The text with this build's `metadata.version` put back to the version the
+/// hashes were recorded at (3.0.0), so a release bump doesn't move them; the
+/// frontmatter version is held to Cargo's by tests/skill_test.rs instead.
+fn at_recorded_version(text: &str) -> String {
+    let now = format!("  version: \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        text.matches(now.as_str()).count(),
+        1,
+        "one metadata.version line"
+    );
+    text.replacen(now.as_str(), "  version: \"3.0.0\"\n", 1)
+}
+
 /// The generic text after its closing frontmatter line.
 fn after_frontmatter(text: &str) -> &str {
     let rest = text.strip_prefix("---\n").expect("frontmatter opens");
@@ -65,8 +78,8 @@ fn after_frontmatter(text: &str) -> &str {
 #[test]
 fn skill_text_is_byte_identical_to_the_base_recording() {
     let (id, available) = base_fixture();
-    let generic = render_unauthenticated();
-    let personalized = render_authenticated(&id, &available, &[]);
+    let generic = at_recorded_version(&render_unauthenticated());
+    let personalized = at_recorded_version(&render_authenticated(&id, &available, &[]));
     let personal_part = personal::render(&id, &available, &[], service_skill);
     assert_eq!(sha256_hex(&generic), BASE_GENERIC_SHA256, "generic /skill");
     assert_eq!(
