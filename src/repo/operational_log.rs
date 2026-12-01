@@ -188,7 +188,8 @@ impl OperationalLogStore {
         }
         sql.push_str(" ORDER BY ts_ms DESC, id DESC LIMIT ? OFFSET ?");
 
-        let mut q = sqlx::query_as::<_, OperationalLogRow>(&sql);
+        // SQL text: fixed SELECT plus constant filter clauses; values are bound
+        let mut q = sqlx::query_as::<_, OperationalLogRow>(sqlx::AssertSqlSafe(sql));
         if let Some(v) = filter.level {
             q = q.bind(v.as_str());
         }

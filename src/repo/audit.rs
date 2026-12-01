@@ -242,7 +242,8 @@ impl AuditRepository {
         }
         sql.push_str(" ORDER BY a.ts DESC LIMIT ? OFFSET ?");
 
-        let mut q = sqlx::query_as::<_, AuditRow>(&sql);
+        // SQL text: fixed SELECT plus constant filter clauses; values are bound
+        let mut q = sqlx::query_as::<_, AuditRow>(sqlx::AssertSqlSafe(sql));
         if let Some(v) = filter.since_ms {
             q = q.bind(v);
         }

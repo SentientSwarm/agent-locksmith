@@ -23,7 +23,10 @@ async fn refused_after_preparation(sql: &str) {
     let call = refusal(&f, &a, &session);
     let alter = async {
         commit::arrived(&f, "initialize").await;
-        sqlx::query(sql).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&pool)
+            .await
+            .unwrap();
         std::fs::write(f.path().join("release-initialize.json"), "go").unwrap();
     };
     tokio::join!(call, alter);

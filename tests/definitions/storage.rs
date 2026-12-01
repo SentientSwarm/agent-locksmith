@@ -95,7 +95,7 @@ async fn import_and_create_grant_no_authority_or_custody() {
     }
 }
 pub async fn count(f: &Fixture, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
         .fetch_one(&f.pool)
         .await
         .unwrap()

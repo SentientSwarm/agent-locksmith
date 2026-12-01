@@ -266,9 +266,9 @@ async fn enrollment_cannot_restore_scope_removed_after_preview() {
                 .await
                 .unwrap();
             // Deterministically interleave scope cleanup after enrollment's preview.
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE TRIGGER scope_cutover BEFORE INSERT ON agents BEGIN {lifecycle} END"
-            ))
+            )))
             .execute(&pool)
             .await
             .unwrap();

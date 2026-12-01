@@ -116,7 +116,10 @@ async fn db(f: &Fixture, read_only: bool) -> sqlx::SqliteConnection {
 async fn scalar(f: &Fixture, sql: &str) -> i64 {
     use sqlx::Connection;
     let mut c = db(f, true).await;
-    let n = sqlx::query_scalar(sql).fetch_one(&mut c).await.unwrap();
+    let n = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
     c.close().await.unwrap();
     n
 }

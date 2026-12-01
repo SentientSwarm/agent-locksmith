@@ -138,7 +138,8 @@ impl CredentialSecretsRepository {
             "UPDATE credential_secrets SET tombstoned_at = ? \
              WHERE secret_ref = ? AND tombstoned_at IS NULL AND {UNREFERENCED}"
         );
-        let res = sqlx::query(&sql)
+        // SQL text: UNREFERENCED constant only; values are bound
+        let res = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(unix_now())
             .bind(secret_ref)
             .execute(&self.pool)
@@ -162,7 +163,8 @@ impl CredentialSecretsRepository {
             "UPDATE credential_secrets SET tombstoned_at = ? \
              WHERE tombstoned_at IS NULL AND set_at < ? AND {UNREFERENCED}"
         );
-        let res = sqlx::query(&sql)
+        // SQL text: UNREFERENCED constant only; values are bound
+        let res = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(unix_now())
             .bind(set_before)
             .execute(&self.pool)

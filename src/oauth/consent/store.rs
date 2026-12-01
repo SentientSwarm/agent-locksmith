@@ -116,7 +116,8 @@ impl Runtime {
         if current["revision"].as_str() != Some(expected) {
             return Err(Error("source_conflict"));
         }
-        sqlx::query(&format!("UPDATE oauth_consent_attempts SET state='canceled',reason='disconnected',updated_at=?,version=version+1,{WIPE} WHERE name=? AND session_label=? AND owner_id=? AND state IN ('pending','exchanging')"))
+        // SQL text: WIPE constant only; values are bound
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE oauth_consent_attempts SET state='canceled',reason='disconnected',updated_at=?,version=version+1,{WIPE} WHERE name=? AND session_label=? AND owner_id=? AND state IN ('pending','exchanging')")))
             .bind(now()).bind(name).bind(label).bind(owner).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM oauth_sessions WHERE name=? AND session_label=? AND kind IN ('controlled_linear_v1','linear_hosted_v1','linear_hosted_fixture_v1','slack_confidential_v1','slack_confidential_fixture_v1','custom_oauth_v1') AND owner_id=?")
             .bind(name).bind(label).bind(owner).execute(&mut *tx).await?;
@@ -206,7 +207,8 @@ impl Runtime {
             .as_ref()
             .map(|t| self.key.seal(t.expose_secret().as_bytes()))
             .transpose()?;
-        sqlx::query(&format!("UPDATE oauth_consent_attempts SET state='connected',updated_at=?,stage='committed',reason=NULL,{WIPE} WHERE id=?"))
+        // SQL text: WIPE constant only; values are bound
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE oauth_consent_attempts SET state='connected',updated_at=?,stage='committed',reason=NULL,{WIPE} WHERE id=?")))
             .bind(now()).bind(a.get::<&str,_>("id")).execute(&mut *tx).await?;
         let inserted = sqlx::query("INSERT INTO oauth_sessions(name,session_label,kind,owner_id,profile_id,profile_digest,workspace_id,user_id,access_token_ciphertext,access_token_nonce,refresh_token_ciphertext,refresh_token_nonce,access_token_expires_at,scope,scope_echoed,created_at,updated_at,subject_json,client_auth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *")
             .bind(a.get::<&str,_>("name")).bind(a.get::<&str,_>("session_label")).bind(p.stored_kind()).bind(a.get::<&str,_>("owner_id"))
@@ -251,7 +253,8 @@ impl Runtime {
         stage: &'static str,
         reason: &'static str,
     ) -> Result<()> {
-        sqlx::query(&format!("UPDATE oauth_consent_attempts SET state='failed',stage=?,reason=?,updated_at=?,version=version+1,{WIPE} WHERE id=? AND state IN ('pending','exchanging')"))
+        // SQL text: WIPE constant only; values are bound
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE oauth_consent_attempts SET state='failed',stage=?,reason=?,updated_at=?,version=version+1,{WIPE} WHERE id=? AND state IN ('pending','exchanging')")))
             .bind(stage).bind(reason).bind(now()).bind(id).execute(&self.pool).await?;
         Ok(())
     }
@@ -277,13 +280,15 @@ impl Runtime {
     }
 }
 async fn sweep(c: &mut SqliteConnection) -> Result<()> {
-    sqlx::query(&format!("UPDATE oauth_consent_attempts SET state='expired',reason=COALESCE(reason,'expired'),updated_at=?,version=version+1,{WIPE} WHERE state IN ('pending','exchanging') AND deadline<=?"))
+    // SQL text: WIPE constant only; values are bound
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE oauth_consent_attempts SET state='expired',reason=COALESCE(reason,'expired'),updated_at=?,version=version+1,{WIPE} WHERE state IN ('pending','exchanging') AND deadline<=?")))
         .bind(now()).bind(now()).execute(&mut *c).await?;
     sqlx::query("DELETE FROM oauth_consent_attempts WHERE state NOT IN ('pending','exchanging') AND updated_at<?").bind(now()-86400).execute(c).await?;
     Ok(())
 }
 async fn terminate(c: &mut SqliteConnection, id: &str, state: &str, reason: &str) -> Result<()> {
-    sqlx::query(&format!("UPDATE oauth_consent_attempts SET state=?,reason=?,updated_at=?,version=version+1,{WIPE} WHERE id=? AND state IN ('pending','exchanging')"))
+    // SQL text: WIPE constant only; values are bound
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE oauth_consent_attempts SET state=?,reason=?,updated_at=?,version=version+1,{WIPE} WHERE id=? AND state IN ('pending','exchanging')")))
         .bind(state).bind(reason).bind(now()).bind(id).execute(c).await?;
     Ok(())
 }

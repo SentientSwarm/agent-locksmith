@@ -2,7 +2,7 @@ use super::*;
 use crate::oauth::sealing::SealingKey;
 use sqlx::{Sqlite, sqlite::SqliteArguments};
 
-type Query<'a> = sqlx::query::Query<'a, Sqlite, SqliteArguments<'a>>;
+type Query<'a> = sqlx::query::Query<'a, Sqlite, SqliteArguments>;
 struct Tokens {
     access: Option<(Vec<u8>, Vec<u8>)>,
     refresh: Option<(Vec<u8>, Vec<u8>)>,

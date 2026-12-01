@@ -266,7 +266,8 @@ impl RegistrationRepository {
                 upstream_ca_pem = excluded.upstream_ca_pem, profile = excluded.profile, broker_json = excluded.broker_json \
                 WHERE json_extract(registrations.metadata_json, '$.slack_team_id') IS json_extract(excluded.metadata_json, '$.slack_team_id'){guard}",
         );
-        let done = sqlx::query(&sql)
+        // SQL text: guard is a string literal from the two callers; values are bound
+        let done = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&r.name)
             .bind(r.kind.as_str())
             .bind(&r.description)

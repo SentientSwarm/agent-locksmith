@@ -560,3 +560,44 @@ fn request_policy_help_lists_the_three_modes() {
         }
     }
 }
+
+/// The daemon ships the bundled SQLite 3.54.1 or newer (3.0.1 updated it).
+/// SQLite writes its own version number into bytes 96..100 of the file
+/// header, so the database the real daemon creates names the library that
+/// wrote it. A stale sqlx or libsqlite3-sys in the lock fails here.
+#[test]
+fn daemon_database_is_written_by_bundled_sqlite_3_54_1_or_newer() {
+    let mut f = start_daemon();
+    let db_path = f.config_path.with_file_name("locksmith.db");
+
+    // A write through the daemon on top of its startup migrations.
+    let mut cmd = cli(&f.socket_path);
+    cmd.env("LOCKSMITH_OP_TOKEN", &f.op_token_wire).args([
+        "agent",
+        "register",
+        "--name",
+        "agent-sqlite-header",
+    ]);
+    assert!(run(cmd).status.success(), "register exits 0");
+
+    // Stop the daemon cleanly so SQLite closes the database.
+    let pid = i32::try_from(f.daemon.id()).unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while f.daemon.try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "locksmithd did not stop on SIGTERM"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let header = std::fs::read(&db_path).unwrap();
+    assert!(header.len() >= 100, "database header is short");
+    assert_eq!(&header[..16], b"SQLite format 3\0");
+    let version = u32::from_be_bytes(header[96..100].try_into().unwrap());
+    assert!(
+        version >= 3_054_001,
+        "database written by SQLite {version}, expected 3054001 or newer"
+    );
+}

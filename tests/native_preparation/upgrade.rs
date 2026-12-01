@@ -7,7 +7,10 @@ async fn query(f: &Fixture, sql: &str) -> String {
     )
     .await
     .unwrap();
-    let result = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
+    let result = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     pool.close().await;
     result
 }

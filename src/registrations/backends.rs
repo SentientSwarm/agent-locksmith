@@ -195,9 +195,10 @@ impl BackendRepository {
     }
 
     pub async fn get(&self, route: &str, name: &str) -> Result<Option<RouteBackend>, BackendError> {
-        sqlx::query(&format!(
+        // SQL text: COLUMNS constant only; values are bound
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM registration_backends WHERE route = ? AND name = ?"
-        ))
+        )))
         .bind(route)
         .bind(name)
         .fetch_optional(&self.pool)
@@ -207,9 +208,10 @@ impl BackendRepository {
     }
 
     pub async fn list(&self, route: &str) -> Result<Vec<RouteBackend>, BackendError> {
-        sqlx::query(&format!(
+        // SQL text: COLUMNS constant only; values are bound
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM registration_backends WHERE route = ? ORDER BY name"
-        ))
+        )))
         .bind(route)
         .fetch_all(&self.pool)
         .await?
@@ -237,10 +239,11 @@ impl BackendRepository {
         .ok_or(BackendError::NotFound)?;
         let active = row_to_backend(&row)?;
         let revision: i64 = row.get("revision");
-        let mut backends = sqlx::query(&format!(
+        // SQL text: COLUMNS constant only; values are bound
+        let mut backends = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM registration_backends WHERE route = ? AND name != ? \
               ORDER BY name"
-        ))
+        )))
         .bind(route)
         .bind(&active.name)
         .fetch_all(&mut *tx)
@@ -426,9 +429,10 @@ impl BackendRepository {
         if from == target {
             return Err(BackendError::ActiveBackend);
         }
-        let t = sqlx::query(&format!(
+        // SQL text: COLUMNS constant only; values are bound
+        let t = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM registration_backends WHERE route = ? AND name = ?"
-        ))
+        )))
         .bind(route)
         .bind(target)
         .fetch_optional(&mut *tx)

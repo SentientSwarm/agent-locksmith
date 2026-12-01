@@ -12,7 +12,7 @@ async fn reject_commit(pool: &sqlx::SqlitePool, event: &str) -> Result<(), Error
         "CREATE TRIGGER reject_commit AFTER {event} ON oauth_sessions
         BEGIN INSERT INTO fault VALUES(1); END;"
     );
-    sqlx::query(&sql).execute(pool).await?;
+    sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?;
     Ok(())
 }
 

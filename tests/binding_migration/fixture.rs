@@ -66,7 +66,10 @@ impl Fixture {
         self.command("apply").arg("--plan").arg(p).output().unwrap()
     }
     pub async fn exec(&self, sql: &str) {
-        sqlx::query(sql).execute(&self.pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&self.pool)
+            .await
+            .unwrap();
     }
     pub async fn count(&self) -> i64 {
         sqlx::query_scalar("SELECT COUNT(*) FROM agent_credential_overrides")

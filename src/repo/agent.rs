@@ -468,7 +468,8 @@ impl AgentRepository {
             "UPDATE agents SET {} WHERE public_id = ? AND (? = 0 OR NOT EXISTS (SELECT 1 FROM json_each(?) n WHERE NOT EXISTS (SELECT 1 FROM registrations r WHERE r.name=n.value AND r.kind IN ('tool','model') AND r.disabled=0)))",
             sets.join(", ")
         );
-        let mut q = sqlx::query(&sql);
+        // SQL text: constant SET clauses picked by which fields are present; values are bound
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
         if let Some(v) = allowlist_str {
             q = q.bind(v);
         }

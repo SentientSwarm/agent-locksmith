@@ -19,7 +19,10 @@ async fn approve(s: &Setup, names: &[&str]) {
     s.grant_for(&s.agent, &state, json!(grants)).await;
 }
 async fn sql(s: &Setup, statement: &str) {
-    sqlx::query(statement).execute(&s.f.pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(statement.to_owned()))
+        .execute(&s.f.pool)
+        .await
+        .unwrap();
 }
 async fn age(s: &Setup, seconds: i64) {
     sqlx::query("UPDATE native_observations SET observed_at=?")

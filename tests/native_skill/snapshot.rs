@@ -24,11 +24,12 @@ pub async fn authority(f: &Fixture) -> Vec<(String, Vec<String>)> {
             .map(|c| format!("quote(\"{c}\")"))
             .collect::<Vec<_>>()
             .join(",");
-        let mut rows: Vec<String> =
-            sqlx::query_scalar(&format!("SELECT json_array({quoted}) FROM {table}"))
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let mut rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT json_array({quoted}) FROM {table}"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         rows.sort();
         snapshot.push((table.to_owned(), rows));
     }

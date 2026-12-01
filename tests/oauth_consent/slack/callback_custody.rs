@@ -20,7 +20,10 @@ async fn one(mutation: &str) {
     let arrivals = counts(&f);
     let options = sqlx::sqlite::SqliteConnectOptions::new().filename(f.path().join("state.db"));
     let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
-    sqlx::query(mutation).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(mutation.to_owned()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(send(&f, without_issuer(&raw)).await, 400);
     assert_eq!(
         counts(&f),
