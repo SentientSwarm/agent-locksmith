@@ -53,6 +53,13 @@ forward. Read Upgrading, below, before you install it.
   names the revision), it applies 0023 to 0030: per-route upstream CA,
   request profiles, route backends, broker backends, rate limits, binding
   method policy, the write probe and route request policies.
+- `metadata.service` now accepts only `codex`, `github`, `linear` or
+  `slack`, and only on HTTP routes. A seed catalog that sets any other value
+  stops the daemon at startup, and `tool put` or `model put` with one returns
+  400 `invalid_metadata`. Before upgrading, check custom seed catalogs and
+  existing routes for other values and remove them.
+- The `/skill` frontmatter moved `version` under `metadata` and dropped
+  `format`. A client that reads those keys must follow the move.
 - Migrations are forward-only. An older binary refuses to start on a
   database a newer one has migrated, so downgrading means stopping the
   daemon and restoring the backup taken before the upgrade. Take it with

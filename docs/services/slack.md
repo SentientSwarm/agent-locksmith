@@ -189,10 +189,15 @@ locksmith agent method-policy "$CHAT_BOT_ID" "$SLACK_ROUTE" \
 ```
 
 Hand the agent its token, then delete `chat-bot.json`. Narrow the allow list
-to what the agent needs. For an agent you already have, add both routes with
+to what the agent needs.
+
+For an agent you already have, grant the routes last. Run the last three
+commands first, with its public ID in `CHAT_BOT_ID`. Check that both succeeded.
+Then add both routes with
 [`agent modify --allowlist`](../reference/cli-reference.md#agent--agent-management-operator).
-That flag replaces the whole list, so name every route the agent keeps. Then
-run the last three commands.
+That flag replaces the whole list, so name every route the agent keeps. The
+other order leaves Slack unrestricted for that agent until the method policy
+is set, and stays that way if the policy command fails.
 
 ## Give an app agent its own token
 
