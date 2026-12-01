@@ -232,7 +232,11 @@ impl RegistrationRepository {
         Ok(())
     }
 
-    async fn upsert_where(&self, r: &Registration, guard: &str) -> Result<u64, RegistrationError> {
+    async fn upsert_where(
+        &self,
+        r: &Registration,
+        guard: &'static str,
+    ) -> Result<u64, RegistrationError> {
         if r.definition_pinned()
             || r.mcp
                 .as_ref()
@@ -266,7 +270,7 @@ impl RegistrationRepository {
                 upstream_ca_pem = excluded.upstream_ca_pem, profile = excluded.profile, broker_json = excluded.broker_json \
                 WHERE json_extract(registrations.metadata_json, '$.slack_team_id') IS json_extract(excluded.metadata_json, '$.slack_team_id'){guard}",
         );
-        // SQL text: guard is a string literal from the two callers; values are bound
+        // SQL text: `guard: &'static str` means only a literal can be spliced in; values are bound
         let done = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&r.name)
             .bind(r.kind.as_str())
