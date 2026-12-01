@@ -3,7 +3,7 @@ name: locksmith-codex
 description: Call the OpenAI Codex Responses API (ChatGPT plan auth) through a Locksmith route. Locksmith injects the OAuth token, the account and beta headers and the body fields codex requires, so the agent sends only its Locksmith bearer and a minimal Responses body. Use when Locksmith's /models or /tools lists a route with service codex.
 license: MIT
 metadata:
-  version: "3.0.0"
+  version: "3.0.1"
 ---
 
 # Codex through Locksmith

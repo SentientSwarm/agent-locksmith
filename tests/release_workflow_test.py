@@ -220,7 +220,8 @@ class ReleaseNotes(unittest.TestCase):
 
     def test_the_manifest_version_is_the_newest_changelog_section(self):
         # A new CHANGELOG section and the Cargo version move together, so notes come from it.
-        newest = re.search(r"^## (\S+)$", (ROOT / "CHANGELOG.md").read_text(), re.MULTILINE).group(1)
+        # An "## Unreleased" section may sit above it between releases.
+        newest = re.search(r"^## (\d\S*)$", (ROOT / "CHANGELOG.md").read_text(), re.MULTILINE).group(1)
         self.assertEqual(R.version(ROOT), newest)
 
     def test_six_binaries_for_the_three_shipped_platforms(self):

@@ -3,7 +3,7 @@ name: locksmith
 description: Use Locksmith, a credential proxy, to call HTTP connections and finite reviewed native MCP tools without ever holding upstream credentials. Covers discovery, protocol-specific guidance, explicit account selection and safe diagnosis. Use when an agent has a Locksmith URL and token.
 license: MIT
 metadata:
-  version: "3.0.0"
+  version: "3.0.1"
 ---
 
 # Locksmith — agent skill
