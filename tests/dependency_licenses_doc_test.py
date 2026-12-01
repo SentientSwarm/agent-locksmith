@@ -64,7 +64,7 @@ class Page(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ov = Path(tmp) / "overrides.json"
             data = json.loads((ROOT / "licenses/overrides.json").read_text())
-            del data["crates"]["crc-catalog"]
+            del data["crates"]["asn1-rs-impl"]
             ov.write_text(json.dumps(data))
             r = subprocess.run(
                 ["python3", "-B", "scripts/third-party-notices.py", "--check", "--overrides", str(ov)],

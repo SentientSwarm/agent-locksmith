@@ -99,9 +99,23 @@ class LiveNoticesTest(unittest.TestCase):
         )
         self.assertIn(b"crates/mcp-transport/vendor/ownership.patch", self.data)
 
+    def test_nested_and_reuse_license_files_and_the_standard_library_report(self):
+        # ring's root LICENSE points at its once_cell polyfill's own license files.
+        self.assertRegex(self.data, rb"--- ring-[0-9.]+/src/polyfill/once_cell/LICENSE-MIT ---")
+        # crc-catalog keeps its texts under LICENSES/, with the original copyright line.
+        self.assertRegex(self.data, rb"--- crc-catalog-[0-9.]+/LICENSES/MIT.txt ---\nMIT License\n\nCopyright \(c\) 2019 Akhil Velagapudi")
+        # core's Unicode tables, from the toolchain's library copyright report, and the text it names.
+        self.assertIn(b"1991-2024 Unicode, Inc", self.data)
+        self.assertIn(b"--- Rust standard library: licenses/Unicode-3.0.txt (the toolchain's license template", self.data)
+
     def test_no_placeholders_and_a_second_run_is_byte_identical(self):
-        for placeholder in (b"<copyright holders>", b"<year>"):
-            self.assertNotIn(placeholder, self.data)
+        # Only the toolchain's labelled license templates may carry placeholders.
+        sections = self.data.split(b"\n--- ")
+        for section in sections:
+            if b"the toolchain's license template" in section.split(b"\n", 1)[0]:
+                continue
+            for placeholder in (b"<copyright holders>", b"<year>"):
+                self.assertNotIn(placeholder, section)
         again = Path(self._tmp.name) / "again.txt"
         self.assertEqual(run_script("--out", str(again)).returncode, 0)
         self.assertEqual(again.read_bytes(), self.data)
@@ -115,13 +129,13 @@ class LiveNoticesTest(unittest.TestCase):
 
     def test_missing_override_refuses_naming_the_crate(self):
         overrides = json.loads((ROOT / "licenses" / "overrides.json").read_text())
-        del overrides["crates"]["crc-catalog"]
+        del overrides["crates"]["asn1-rs-impl"]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "overrides.json"
             path.write_text(json.dumps(overrides))
             res = run_script("--check", "--overrides", str(path))
         self.assertEqual(res.returncode, 1)
-        self.assertIn(b"crc-catalog", res.stderr)
+        self.assertIn(b"asn1-rs-impl", res.stderr)
         self.assertEqual(res.stdout, b"")
 
     def test_stale_override_refuses(self):

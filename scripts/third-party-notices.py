@@ -3,20 +3,28 @@
 
 The file covers every crate that can ship in the three released targets: the
 union, over the targets, of the normal-dependency closure of agent-locksmith
-in `cargo metadata --locked --offline`. Each crate's license files are copied
-byte for byte from its package. A crate with no license file needs an entry in
-licenses/overrides.json. The script refuses (exit 1, the crate named on stderr)
+in `cargo metadata --locked --offline`. Each crate's license files, at any
+depth in its package (LICENSE*, LICENCE*, COPYING*, NOTICE*, COPYRIGHT*, and
+every file under a LICENSES/ directory; a subdirectory that is a package of
+its own is left to that package), are copied byte for byte. A crate with no
+license file needs an entry in licenses/overrides.json. The Rust standard
+library section carries the toolchain's own copyright report
+(<sysroot>/share/doc/rust/COPYRIGHT-library.html, as text) and the license
+texts it names. The script refuses (exit 1, the crate named on stderr)
 a shipped crate it cannot cover, an override for a crate that no longer ships,
 and a failed or timed-out `cargo metadata`.
 
 Usage: third-party-notices.py (--out FILE | --check) [--manifest-path Cargo.toml]
+       [--std-copyright COPYRIGHT-library.html]
 Python 3.11+, standard library only. Run it after `cargo fetch --locked`.
 """
 
 import argparse
 import hashlib
+import html.parser
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +33,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin")
 LICENSE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
+LICENSE_DIRS = ("LICENSES", "LICENCES")
+SKIP_DIRS = ("target",)
+TEMPLATE_NOTE = "the toolchain's license template; the report above names the holders"
 DEFAULT_TIMEOUT = 300
 RULE = "=" * 78
 OVERRIDE_KEYS = {"license_texts", "repo_license", "note"}
@@ -79,19 +90,105 @@ def shipped_packages(metadata: dict) -> tuple[dict, dict]:
     return packages[root_id], {i: packages[i] for i in seen if i != root_id}
 
 
+def is_license_name(rel: Path) -> bool:
+    if rel.name.upper().startswith(LICENSE_PREFIXES):
+        return True
+    return any(part.upper() in LICENSE_DIRS for part in rel.parts[:-1])
+
+
 def license_files(pkg: dict) -> list[tuple[str, bytes]]:
-    """The package root's LICENSE*, LICENCE*, COPYING*, NOTICE* and COPYRIGHT* files, plus license_file."""
+    """License files anywhere in the package, plus license_file, as (relative path, bytes)."""
     root = Path(pkg["manifest_path"]).parent
-    names = sorted(
-        n for n in os.listdir(root)
-        if n.upper().startswith(LICENSE_PREFIXES) and (root / n).is_file()
-    )
+    names = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        here = Path(dirpath)
+        # A nested package is covered on its own; build output and dot-dirs are not shipped text.
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not d.startswith(".") and d not in SKIP_DIRS and not (here / d / "Cargo.toml").is_file()
+        )
+        for f in filenames:
+            rel = (here / f).relative_to(root)
+            if is_license_name(rel) and (here / f).is_file():
+                names.append(rel.as_posix())
+    names.sort()
     declared = pkg.get("license_file")
     if declared and Path(declared).as_posix() not in names:
         if not (root / declared).is_file():
             raise Refusal(f"{pkg['name']} {pkg['version']}: license_file {declared} is missing")
         names.append(Path(declared).as_posix())
     return [(n, (root / n).read_bytes()) for n in names]
+
+
+class _Text(html.parser.HTMLParser):
+    """HTML to plain text: <pre> kept as is, other text with whitespace collapsed, a line per block."""
+
+    BLOCKS = frozenset({"p", "div", "h1", "h2", "h3", "h4", "li", "ul", "summary", "details", "pre", "br", "title", "tr"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.pre = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.pre = -1
+        if tag in self.BLOCKS:
+            self.out.append("\n")
+        if tag == "pre":
+            self.pre += 1
+
+    def handle_endtag(self, tag):
+        if tag == "pre":
+            self.pre -= 1
+        if tag in ("script", "style"):
+            self.pre = 0
+        if tag in self.BLOCKS:
+            self.out.append("\n")
+
+    def handle_data(self, data):
+        if self.pre < 0:
+            return
+        self.out.append(data if self.pre else re.sub(r"\s+", " ", data))
+
+
+def html_text(data: str) -> str:
+    parser = _Text()
+    parser.feed(data)
+    parser.close()
+    lines = [l.rstrip() for l in "".join(parser.out).splitlines()]
+    text = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", text).strip("\n") + "\n"
+
+
+def std_report_path(arg: str | None) -> Path:
+    if arg:
+        return Path(arg)
+    rustc = os.environ.get("RUSTC", "rustc")
+    try:
+        sysroot = subprocess.run(
+            [rustc, "--print", "sysroot"], capture_output=True, text=True, timeout=60, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        raise Refusal(f"cannot find the standard library copyright report: {rustc} --print sysroot failed") from None
+    return Path(sysroot) / "share" / "doc" / "rust" / "COPYRIGHT-library.html"
+
+
+def std_report(path: Path) -> tuple[str, list[tuple[str, bytes]]]:
+    """The report as text, and the texts in its licenses/ directory of each license it names."""
+    try:
+        text = html_text(path.read_text())
+    except OSError:
+        raise Refusal(f"no standard library copyright report at {path}") from None
+    named = set()
+    for expr in re.findall(r"(?m)^\s*License:\s*(.+)$", text):
+        named.update(re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*", expr))
+    texts = []
+    for license_id in sorted(named):
+        f = path.parent / "licenses" / f"{license_id}.txt"
+        if f.is_file():
+            texts.append((license_id, f.read_bytes()))
+    return text, texts
 
 
 def load_overrides(path: Path) -> dict:
@@ -175,6 +272,9 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
     if stale:
         raise Refusal(f"stale override for {stale[0]}: the crate no longer ships")
 
+    report_path = std_report_path(args.std_copyright)
+    report_text, report_licenses = std_report(report_path)
+
     revision = head_revision(manifest)
     repo_license = (manifest.parent / "LICENSE").read_bytes() if (manifest.parent / "LICENSE").is_file() else None
     if repo_license is None:
@@ -189,7 +289,8 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
     w.line(
         "This file gives the licenses and notices of the third-party code in the programs of this"
     )
-    w.line("release: the Rust crates below and the Rust standard library, each text verbatim.")
+    w.line("release: the Rust standard library and the Rust crates below. License files are copied")
+    w.line("verbatim; the standard library's copyright report is converted from HTML to text.")
 
     w.section(f"{root_pkg['name']}", "License: " + (root_pkg.get("license") or "see LICENSE"))
     w.text(f"{root_pkg['name']}/LICENSE", repo_license)
@@ -202,6 +303,11 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
     holder = "Copyright (c) The Rust Project Contributors\n\n".encode()
     w.text("Rust standard library: MIT", holder + canonical_text(licenses_dir, "MIT", "Rust standard library"))
     w.text("Rust standard library: Apache-2.0", holder + canonical_text(licenses_dir, "Apache-2.0", "Rust standard library"))
+    w.text(f"Rust standard library: copyright report ({report_path.name}, as text)", report_text.encode())
+    for license_id, data in report_licenses:
+        if license_id in ("MIT", "Apache-2.0"):
+            continue  # printed above with the holder line
+        w.text(f"Rust standard library: licenses/{license_id}.txt ({TEMPLATE_NOTE})", data)
 
     for pkg in ordered:
         name, ver = pkg["name"], pkg["version"]
@@ -214,6 +320,8 @@ def build(args: argparse.Namespace) -> tuple[bytes, dict]:
         if ov.get("note"):
             w.line(f"Note: {ov['note']}")
         files = license_files(pkg)
+        if files and ov.get("license_texts"):
+            raise Refusal(f"{name} {ver}: has its own license files; drop its license_texts override")
         for rel, data in files:
             w.text(f"{name}-{ver}/{rel}", data)
         if files:
@@ -252,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds per cargo metadata call")
     ap.add_argument("--overrides", default=str(ROOT / "licenses" / "overrides.json"))
     ap.add_argument("--licenses-dir", default=str(ROOT / "licenses"))
+    ap.add_argument("--std-copyright", help="the toolchain's COPYRIGHT-library.html (default: from rustc --print sysroot)")
     args = ap.parse_args(argv)
     try:
         data, summary = build(args)

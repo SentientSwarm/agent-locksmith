@@ -1,10 +1,10 @@
 {
   "crates": {
     "asn1-rs-impl": {
-      "license_texts": ["MIT", "Apache-2.0"]
-    },
-    "crc-catalog": {
-      "license_texts": ["MIT", "Apache-2.0"]
+      "license_texts": [
+        "MIT",
+        "Apache-2.0"
+      ]
     },
     "locksmith-mcp-transport": {
       "repo_license": true

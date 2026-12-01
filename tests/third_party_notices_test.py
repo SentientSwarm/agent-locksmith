@@ -36,6 +36,20 @@ sys.stdout.write(open(os.path.join(os.environ["FIXTURE"], triple + ".json")).rea
 """
 
 
+STD_REPORT = """<html><head><title>Copyright notices for The Rust Standard Library</title></head><body>
+<h1>Copyright notices for The Rust Standard Library</h1>
+<p>The Rust Standard Library is dual-licensed under Apache 2.0 and MIT terms.</p>
+<div><p><b>File/Directory:</b> <code>library/core/src/unicode/unicode_data.rs</code></p>
+<p><b>License:</b> <code>Unicode-3.0</code></p>
+<p><b>License:</b> <code>Apache-2.0 OR MIT</code></p>
+<p><b>Copyright:</b> 1991-2024 Unicode, Inc &amp; others</p></div>
+<details><summary>LICENSE-MIT</summary><pre>Upstream dep license
+    indented line &lt;kept&gt;
+</pre></details>
+</body></html>
+"""
+
+
 class Fixture:
     """A fake repo (git, LICENSE), fake package dirs and per-triple metadata."""
 
@@ -61,12 +75,21 @@ class Fixture:
         self.overrides = tmp / "overrides.json"
         self.overrides.write_text('{"crates": {}}')
         self.packages: dict[str, dict] = {}
+        # A stand-in for <sysroot>/share/doc/rust: the library copyright report and its license texts.
+        self.std_doc = tmp / "sysroot" / "share" / "doc" / "rust"
+        (self.std_doc / "licenses").mkdir(parents=True)
+        self.std_report = self.std_doc / "COPYRIGHT-library.html"
+        self.std_report.write_text(STD_REPORT)
+        (self.std_doc / "licenses" / "Unicode-3.0.txt").write_text("UNICODE LICENSE V3 text\n")
+        (self.std_doc / "licenses" / "GPL-2.0-only.txt").write_text("GNU GENERAL PUBLIC LICENSE text\n")
+        (self.std_doc / "licenses" / "MIT.txt").write_text("MIT TEMPLATE <year> <copyright holders>\n")
 
     def package(self, name, version="1.0.0", files=None, license="MIT", authors=(), license_file=None):
         pdir = self.tmp / "pkgs" / f"{name}-{version}"
         pdir.mkdir(parents=True)
         (pdir / "Cargo.toml").write_text("# not read\n")
         for fname, data in (files or {}).items():
+            (pdir / fname).parent.mkdir(parents=True, exist_ok=True)
             (pdir / fname).write_bytes(data)
         self.packages[name] = {
             "id": f"registry+x#{name}@{version}", "name": name, "version": version,
@@ -94,11 +117,14 @@ class Fixture:
         for t in tpn.TARGETS:
             self.metadata(t, edges)
 
-    def run(self, *args, timeout=None):
+    def run(self, *args, timeout=None, std_report=True, env_extra=None):
+        std_report = self.std_report if std_report is True else std_report
         argv = [*args, "--manifest-path", str(self.repo / "Cargo.toml"), "--overrides", str(self.overrides)]
+        if std_report is not None:
+            argv += ["--std-copyright", str(std_report)]
         if timeout:
             argv += ["--timeout", str(timeout)]
-        env = {"CARGO": str(self.cargo), "FIXTURE": str(self.meta)}
+        env = {"CARGO": str(self.cargo), "FIXTURE": str(self.meta), **(env_extra or {})}
         err, out = io.StringIO(), io.StringIO()
         with unittest.mock.patch.dict(os.environ, env), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             rc = tpn.main(argv)
@@ -226,6 +252,74 @@ class NoticesTest(unittest.TestCase):
         self.assertIn("--- ours-1.0.0: the root LICENSE ---\nIdentical to root/LICENSE", text)
         self.assertIn("Note: root modified this SDK; see the patch.\n", text)
         self.assertNotIn("<copyright holders>", text)
+
+    def test_nested_license_files_are_collected(self):
+        fx = self.fx
+        fx.package("a", files={
+            "LICENSE": b"a root\n",
+            "src/polyfill/once_cell/LICENSE-MIT": b"once_cell mit\n",
+            "third_party/fiat/LICENSE": b"fiat\n",
+            "src/lib.rs": b"not a license\n",
+            "sub/Cargo.toml": b"# nested package\n",
+            "sub/LICENSE": b"nested package license\n",
+            "target/LICENSE": b"build output\n",
+        })
+        fx.metadata_all({"root": [("a", None)], "a": []})
+        text = self.generate()[0].decode()
+        self.assertIn("--- a-1.0.0/src/polyfill/once_cell/LICENSE-MIT ---\nonce_cell mit\n", text)
+        self.assertIn("--- a-1.0.0/third_party/fiat/LICENSE ---\nfiat\n", text)
+        self.assertNotIn("not a license", text)
+        self.assertNotIn("nested package license", text)
+        self.assertNotIn("build output", text)
+
+    def test_licenses_directory_is_collected_without_an_override(self):
+        fx = self.fx
+        fx.package("reuse", files={"LICENSES/MIT.txt": b"Copyright 2018 Original Holder\nMIT\n",
+                                   "LICENSES/Apache-2.0.txt": b"apache text\n"})
+        fx.metadata_all({"root": [("reuse", None)], "reuse": []})
+        text = self.generate()[0].decode()
+        self.assertIn("--- reuse-1.0.0/LICENSES/MIT.txt ---\nCopyright 2018 Original Holder\n", text)
+        self.assertIn("--- reuse-1.0.0/LICENSES/Apache-2.0.txt ---\napache text\n", text)
+
+    def test_refuses_stored_text_override_for_crate_with_license_files(self):
+        fx = self.fx
+        fx.package("has", files={"LICENSES/MIT.txt": b"real\n"}, authors=["A"])
+        fx.overrides.write_text('{"crates": {"has": {"license_texts": ["MIT"]}}}')
+        fx.metadata_all({"root": [("has", None)], "has": []})
+        self.assertIn("has 1.0.0: has its own license files", self.refused("--out", str(self.out)))
+
+    def test_standard_library_report_and_its_licenses(self):
+        fx = self.fx
+        fx.package("a", files={"LICENSE": b"a\n"})
+        fx.metadata_all({"root": [("a", None)], "a": []})
+        text = self.generate()[0].decode()
+        self.assertIn("1991-2024 Unicode, Inc & others", text)
+        self.assertIn("Upstream dep license\n    indented line <kept>\n", text)
+        self.assertNotIn("<p>", text)
+        self.assertIn("UNICODE LICENSE V3 text\n", text)
+        self.assertNotIn("GNU GENERAL PUBLIC LICENSE", text)
+        self.assertNotIn("MIT TEMPLATE", text)  # MIT and Apache-2.0 print once, with the holder line
+        self.assertIn("--- Rust standard library: licenses/Unicode-3.0.txt (the toolchain's license template", text)
+
+    def test_refuses_without_the_standard_library_report(self):
+        fx = self.fx
+        fx.package("a", files={"LICENSE": b"a\n"})
+        fx.metadata_all({"root": [("a", None)], "a": []})
+        rc, _stdout, stderr = fx.run("--out", str(self.out), std_report=fx.tmp / "missing.html")
+        self.assertEqual(rc, 1)
+        self.assertIn("standard library copyright report", stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_standard_library_report_defaults_to_the_rustc_sysroot(self):
+        fx = self.fx
+        fx.package("a", files={"LICENSE": b"a\n"})
+        fx.metadata_all({"root": [("a", None)], "a": []})
+        rustc = fx.tmp / "rustc"
+        rustc.write_text(f"#!/bin/sh\n[ \"$1 $2\" = '--print sysroot' ] && echo {fx.tmp / 'sysroot'}\n")
+        rustc.chmod(0o755)
+        rc, _stdout, stderr = fx.run("--out", str(self.out), std_report=None, env_extra={"RUSTC": str(rustc)})
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn("1991-2024 Unicode, Inc", self.out.read_text())
 
     def refused(self, *args, **kw):
         rc, stdout, stderr = self.fx.run(*args, **kw)

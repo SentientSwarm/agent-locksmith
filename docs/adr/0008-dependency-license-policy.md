@@ -18,8 +18,9 @@ Three more facts shape the decision:
 
 - Every crate in the shipped graph has a permissive option today. Each `OR`
   expression offers at least one license from the allow list below.
-- Three shipped crates have no license file in their package: `asn1-rs-impl`,
-  `crc-catalog` and Locksmith's own `locksmith-mcp-transport`.
+- Two shipped crates have no license file in their package: `asn1-rs-impl` and
+  Locksmith's own `locksmith-mcp-transport`. Some packages keep license files below
+  their root, such as `ring`'s once_cell polyfill and `crc-catalog`'s `LICENSES/`.
 - The rmcp SDK is vendored and patched in four files. Apache-2.0 section 4(b)
   requires a notice of the change in each modified file.
 
@@ -55,19 +56,26 @@ over the three targets, of the normal-dependency closure of agent-locksmith. It 
 generated at release time and never committed. Over-including is harmless, so the
 script uses `cargo metadata` dependency edges and does not emulate feature
 resolution. For each crate, the script copies its license files byte for byte from
-the package. It does no license matching. Identical texts print once and later
+anywhere in the package: files named `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*` or
+`COPYRIGHT*`, and every file under a `LICENSES/` directory. A subdirectory with its
+own `Cargo.toml` is a separate package and gets its own section. It does no license
+matching. Identical texts print once and later
 sections refer to them.
 
 **Crates without a license file need an override.** `licenses/overrides.json` names
 the license texts, or the repository license, for a crate that ships none. The script
 refuses a shipped crate it cannot cover. It also refuses an override for a crate
-that no longer ships.
+that no longer ships, and a stored-text override for a crate with its own files.
 
 **The Rust standard library has its own section.** It is compiled into every binary
-but is not in `Cargo.lock`. The file carries a fixed section that gives
-"Copyright (c) The Rust Project Contributors" under MIT OR Apache-2.0. The script
-prints that holder line before each full text, taken from `licenses/MIT.txt` and
-`licenses/Apache-2.0.txt`.
+but is not in `Cargo.lock`. The section gives "Copyright (c) The Rust Project
+Contributors" under MIT OR Apache-2.0, with the texts from `licenses/MIT.txt` and
+`licenses/Apache-2.0.txt`. It then carries the toolchain's own library copyright
+report, `share/doc/rust/COPYRIGHT-library.html` in the `rustc --print sysroot`
+directory, converted to text. The report lists the library's exceptions, such as the
+Unicode-3.0 data tables, and its out-of-tree dependencies with their notices. The
+license texts the report names follow, from its `licenses/` directory. Releases run
+the script on the pinned toolchain, so the report matches the compiler.
 
 **Vendored code gets modified-file notices.** The vendored rmcp 3.7.0 is
 Apache-2.0. Its own LICENSE text goes into the notices verbatim. Each of the four
@@ -132,8 +140,8 @@ python3 -B scripts/third-party-notices.py --out /tmp/THIRD-PARTY-NOTICES.txt
 ```
 
 **Both checks run in local CI.** The `test` job of `ci.yml` runs them, and
-`scripts/ci-local.py` emulates that job. A dependency change cannot reach `main`
-without passing both.
+`scripts/ci-local.py` emulates that job. Run both before landing a dependency
+change; full local CI runs them too.
 
 **Releases carry the notices.** A 3.0.1 or later release has nine files: six
 binaries, `THIRD-PARTY-NOTICES.txt`, `SHA256SUMS` and `validation.json`. A
@@ -145,4 +153,5 @@ notices from their tree with the command above. The file is the same for every t
 
 **Costs.** Every dependency change now runs two more checks. A new crate without a
 license file in its package needs a hand-written override. Notices grow with the
-dependency graph: 289 crates, about 835 KB, at the time of writing.
+dependency graph: 289 crates and the standard library report, about 1.3 MB, at the
+time of writing.
