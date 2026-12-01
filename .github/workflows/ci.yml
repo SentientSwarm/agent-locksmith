@@ -64,6 +64,22 @@ jobs:
           assert len(package) == 1 and package[0]["version"] == "3.0.0"
           print("root rmcp resolves to the qualified local ownership patch; root package remains 3.0.0")
           PY
+      - name: Install pinned cargo-deny
+        run: |
+          tools="$HOME/.cache/locksmith-tools/cargo-deny-0.21.0"
+          if [ ! -x "$tools/bin/cargo-deny" ]; then
+            cargo install --locked --root "$tools" cargo-deny@0.21.0
+          fi
+          "$tools/bin/cargo-deny" --version | grep -qx 'cargo-deny 0\.21\.0' || {
+            echo "cargo-deny at $tools is not 0.21.0" >&2
+            exit 1
+          }
+      - name: Check dependency licenses
+        run: |
+          "$HOME/.cache/locksmith-tools/cargo-deny-0.21.0/bin/cargo-deny" --locked check licenses bans sources
+      - name: Check third-party notices
+        run: |
+          python3 -B scripts/third-party-notices.py --check
       - name: Check out pinned pre-0010 source
         uses: actions/checkout@v4
         with:

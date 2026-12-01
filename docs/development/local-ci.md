@@ -13,6 +13,7 @@ Tiered, per [branching](branching.md):
 | Every change | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and the tests for the touched code |
 | A migration or schema change | also `scripts/ci-local.py --jobs test`, which runs the prior-binary migration checks |
 | A CLI command or HTTP route (any listener), or behaviour the QA smoke or UAT cases exercise (`qa/`, `docs/guide/`) | also `scripts/ci-local.py --jobs qa-smoke`. Its PR-mode gate fails when a command or route is missing from, or stale in, `qa/surface.yaml`, when a case fails, or when an area drops below its floor. It does not require a case for every entry: that is checked only by `qa/run.py --mode release` (run before a release through `scripts/release-gate.py`), which no local CI job runs, so add the cases yourself: a passing positive case for each entry, plus refusal cases for each refusal code it lists (see [QA](../../qa/README.md)) |
+| A `Cargo.toml`, `Cargo.lock` or `deny.toml` change | also the two dependency checks that the `test` job runs: `"$HOME/.cache/locksmith-tools/cargo-deny-0.21.0/bin/cargo-deny" --locked check licenses bans sources` (the license policy; the job installs that pinned cargo-deny 0.21.0 once with `cargo install --locked --root`) and `python3 -B scripts/third-party-notices.py --check` (it refuses a shipped crate that has no license file in its package unless `licenses/overrides.json` covers it; run `cargo fetch --locked` first) |
 | Before a deploy, and nightly | `scripts/ci-local.py` (every job) on the commit being deployed |
 
 ## Test binaries
