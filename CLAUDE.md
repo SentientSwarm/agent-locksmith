@@ -129,6 +129,10 @@ cargo test path::to::module::test_name                 # for unit tests in src/
 # Those reading ci.yml need `uv run --with pyyaml`; *_live_test.py needs its env.
 uv run --with pyyaml python3 tests/release_workflow_test.py
 
+# The docs lint (sentences over 25 words fail) runs in ci.yml's qa-smoke job, so
+# a doc edit can fail local CI. Run it after any docs/ change:
+uv run -q --no-project --with pytest --with pyyaml python3 -m pytest -q qa/tests/test_docs_lint.py
+
 # Audit-write benchmark (criterion)
 cargo bench --bench audit_write_bench
 
@@ -268,9 +272,10 @@ docs/archive/              Historical: v2 SPEC, PRD, HANDOFF, design notes, plan
 - **No config hot reload.** The YAML config and operator credentials file are read once at startup; any edit needs a restart. Database-backed state (registrations, agents, grants, bindings, credentials, OAuth, definitions) changes live through the admin API. Only the mTLS blocklist file and the CRL refresh on their own. Config reload (SPEC C-18, T2.20) is not implemented.
 - **Auth surfaces are independent.** Agent listener (`listen.auth_mode`) and admin HTTPS (`listen.admin_https.auth_mode`) each pick `bearer | mtls | both` separately. The UDS admin listener uses operator bearer tokens only (peer-uid gate is the OS).
 - **Audit is one schema, two sinks.** Every event goes through `AuditRepository::record`, which writes to SQLite and optionally appends to a size-rotating JSONL mirror. New event types extend `EventClass` / `event` strings — keep them stable; runbooks and CLI queries grep against them.
+- **Two lockfiles, one shipped.** Release binaries build from the root `Cargo.lock`. `crates/mcp-transport/Cargo.lock` serves only that crate's standalone CI step, so take any claim about shipped dependency versions (CHANGELOG, docs) from the root lock.
 - **Cloud routing.** Tools mark `egress: proxied` (preferred) or legacy `cloud: true` to route through `egress_proxy` (typically Pipelock). LAN tools use `egress: direct` and bypass the CONNECT proxy.
 - **Keep `HttpAdmission` small.** It is held inside deeply nested native-dispatch futures, and the debug daemon has little stack to spare there: adding about 50 bytes inline overflowed it ("fatal runtime error: stack overflow" in `native_dispatch_process_test refresh::`). Box anything new on it, and run `native_dispatch_process_test` after changing the admission snapshot (its `refresh::` cases need only `python3`; `LOCKSMITH_NATIVE_PYTHON` enables the Python SDK half of the clients case). `native_suite` does not cover it.
-- **Timing failures under load are usually contention.** Daemon tests and the release gate fail on timing when the host is busy, for example with `PoolTimedOut` in `open_and_migrate`, a daemon that isn't live within its readiness deadline, or a sweeper timeout. Another checkout's tests or `scripts/ci-local.py` running alongside are the usual cause. Check `uptime` before treating such a failure as a regression, and run `scripts/release-gate.py` after local CI rather than at the same time.
+- **Timing failures under load are usually contention.** Daemon tests and the release gate fail on timing when the host is busy, for example with `PoolTimedOut` in `open_and_migrate`, a daemon that isn't live within its readiness deadline, or a sweeper timeout. Another checkout's tests or `scripts/ci-local.py` running alongside are the usual cause. Check `uptime` before treating such a failure as a regression, and run `scripts/release-gate.py` after local CI rather than at the same time. Inside a full `ci-local.py` run, `native_compact_process_test` (its boundary cases) and `explicit_binding_smoke_test` (its 20 s fixture deadline) fail this way too. A different binary failing on each run, each passing alone at the same commit, is contention. The same test failing again is a regression.
 - **Comments.** Existing source comments often cite SPEC tasks (`T6.5`, `INF-3`, `D-10`, `R-N6`, etc.) — those tags map to `docs/archive/v2/SPEC.md` / `PRD.md`. Preserve that vocabulary when adding new code so future archaeology stays cheap.
 
 ## Stack-root context
