@@ -72,6 +72,9 @@ impl OpCommand for OpCliCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshOutcome {
     Refreshed,
+    /// The read failed; the value cached before it is still served.
+    FailedKeptPrevious,
+    /// The read failed and nothing was cached (the credential stays degraded).
     Failed,
 }
 
@@ -79,6 +82,7 @@ impl RefreshOutcome {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Refreshed => "refreshed",
+            Self::FailedKeptPrevious => "failed_kept_previous",
             Self::Failed => "failed",
         }
     }
@@ -142,7 +146,10 @@ impl OpResolver {
     /// Re-read exactly `references` from `op` and publish each success into
     /// the cache; every other cached value is kept. A reference whose read
     /// fails keeps the value it had (a refresh must not turn a working
-    /// credential into a 503) and is reported `Failed`. Operator-triggered
+    /// credential into a 503) and is reported `FailedKeptPrevious` (`Failed`
+    /// when nothing was cached, so the credential is still degraded). Each
+    /// failure emits one `op_refresh_failed` operational-log entry naming the
+    /// reference, never a value. Operator-triggered
     /// (`POST /admin/operator/op/refresh`), NEVER on the hot path. The
     /// outcomes carry references only, never values.
     pub fn reread(&self, references: &[String]) -> Vec<(String, RefreshOutcome)> {
@@ -154,12 +161,38 @@ impl OpResolver {
             if !seen.insert(reference.as_str()) {
                 continue;
             }
-            match self.resolve_one(reference) {
+            match self.read_one(reference) {
                 Some(value) => {
                     next.insert(reference.clone(), value);
                     outcomes.push((reference.clone(), RefreshOutcome::Refreshed));
                 }
-                None => outcomes.push((reference.clone(), RefreshOutcome::Failed)),
+                None => {
+                    let kept = next.contains_key(reference);
+                    // Dependency errors can echo credential material; log only
+                    // the reference and a classified cause.
+                    warn!(reference = %reference, kept_previous = kept, cause = "op_read_failed", "op reference refresh failed");
+                    if let Some(emitter) = self.emitter.as_ref() {
+                        emitter.emit(
+                            crate::repo::LogLevel::Warn,
+                            crate::repo::LogComponent::Config,
+                            "op_refresh_failed",
+                            "op:// reference refresh failed; previous value kept if any",
+                            Some(serde_json::json!({
+                                "reference": reference,
+                                "cause": "op_read_failed",
+                                "kept_previous": kept,
+                            })),
+                        );
+                    }
+                    outcomes.push((
+                        reference.clone(),
+                        if kept {
+                            RefreshOutcome::FailedKeptPrevious
+                        } else {
+                            RefreshOutcome::Failed
+                        },
+                    ));
+                }
             }
         }
         self.cache.store(Arc::new(next));
@@ -197,13 +230,22 @@ impl OpResolver {
         }
     }
 
-    /// Invoke `op` for one reference. `None` (logged + emitted on the
-    /// operational-log stream) when it can't be resolved.
-    fn resolve_one(&self, reference: &str) -> Option<SecretString> {
+    /// Invoke `op` once for `reference`; `None` when it fails or answers
+    /// empty. Logs nothing: callers say what a failure means.
+    fn read_one(&self, reference: &str) -> Option<SecretString> {
         self.invocations.fetch_add(1, Ordering::Relaxed);
         match self.command.read(reference) {
             Ok(value) if !secrecy::ExposeSecret::expose_secret(&value).is_empty() => Some(value),
-            _ => {
+            _ => None,
+        }
+    }
+
+    /// Invoke `op` for one reference. `None` (logged + emitted on the
+    /// operational-log stream) when it can't be resolved.
+    fn resolve_one(&self, reference: &str) -> Option<SecretString> {
+        match self.read_one(reference) {
+            Some(value) => Some(value),
+            None => {
                 // Dependency errors can echo credential material; retain only
                 // the selected reference and a classified cause.
                 warn!(reference = %reference, cause = "op_read_failed", "op reference resolution failed; degraded");

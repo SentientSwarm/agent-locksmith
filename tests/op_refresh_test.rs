@@ -9,10 +9,13 @@ use agent_locksmith::app::build_app_full_with_phase_k;
 use agent_locksmith::auth_v2::{AgentAuthenticator, BearerAuthenticator, OperatorAuthenticator};
 use agent_locksmith::config::parse_config_str;
 use agent_locksmith::migrations::open_and_migrate;
+use agent_locksmith::operational_log_sink::OperationalLogEmitter;
 use agent_locksmith::registrations::{
     AuthSpec, Catalog, Kind, Registration, RegistrationRepository,
 };
-use agent_locksmith::repo::{AgentRepository, BootstrapTokenRepository};
+use agent_locksmith::repo::{
+    AgentRepository, BootstrapTokenRepository, LogFilter, OperationalLogRecord, OperationalLogStore,
+};
 use agent_locksmith::secret::{OpCommand, OpResolver, resync_op_references};
 use agent_locksmith::{argon2_helper, token};
 use arc_swap::ArcSwap;
@@ -33,10 +36,23 @@ mod bindings;
 struct FakeOpState {
     values: HashMap<String, String>,
     available: bool,
+    /// While set, `read` waits (as `op` does on a hung 1Password call).
+    blocked: bool,
+    /// Set once a `read` has started waiting.
+    entered: bool,
 }
 struct FakeOp(Arc<Mutex<FakeOpState>>);
 impl OpCommand for FakeOp {
     fn read(&self, reference: &str) -> Result<SecretString, String> {
+        loop {
+            let mut s = self.0.lock().unwrap();
+            if !s.blocked {
+                break;
+            }
+            s.entered = true;
+            drop(s);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let s = self.0.lock().unwrap();
         if !s.available {
             return Err("op unavailable".into());
@@ -56,6 +72,7 @@ struct H {
     op_token: String,
     mock: MockServer,
     fake: Arc<Mutex<FakeOpState>>,
+    log: OperationalLogStore,
 }
 
 const REF: &str = "op://vault/item/field";
@@ -103,8 +120,14 @@ async fn setup(op_available_at_start: bool) -> H {
     let fake = Arc::new(Mutex::new(FakeOpState {
         values: HashMap::from([(REF.to_string(), "value-A".to_string())]),
         available: op_available_at_start,
+        ..Default::default()
     }));
-    let resolver = Arc::new(OpResolver::new(Box::new(FakeOp(fake.clone())), None));
+    let log = OperationalLogStore::new(pool.clone());
+    let emitter = Arc::new(OperationalLogEmitter::spawn(log.clone(), 16));
+    let resolver = Arc::new(OpResolver::new(
+        Box::new(FakeOp(fake.clone())),
+        Some(emitter),
+    ));
     resync_op_references(&resolver, &catalog, None).await;
 
     // Operator credentials for the admin router.
@@ -169,7 +192,23 @@ async fn setup(op_available_at_start: bool) -> H {
         op_token: format!("Bearer {}", op_tok.wire_format()),
         mock,
         fake,
+        log,
     }
+}
+
+/// Operational-log rows with `event`, once the drain task has written at
+/// least `min` of them (or after a short wait).
+async fn logged(h: &H, event: &str, min: usize) -> Vec<OperationalLogRecord> {
+    let mut rows = Vec::new();
+    for _ in 0..50 {
+        rows = h.log.query(&LogFilter::default()).await.unwrap();
+        rows.retain(|r| r.event == event);
+        if rows.len() >= min {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    rows
 }
 
 async fn mount_upstream(h: &H, value: &str) {
@@ -258,7 +297,7 @@ async fn refresh_one_reference_then_all_then_auth() {
         .assert_status(axum::http::StatusCode::NOT_FOUND);
     h.fake.lock().unwrap().available = false;
     let body: Value = refresh(&h, None).await.json();
-    assert_eq!(body["results"][0]["status"], "failed");
+    assert_eq!(body["results"][0]["status"], "failed_kept_previous");
 
     // No operator token: 401. An agent token is no better.
     h.admin
@@ -292,4 +331,94 @@ fn cli_without_operator_token_exits_nonzero() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(3), "{out:?}");
+}
+
+#[tokio::test]
+async fn failed_refresh_keeps_serving_the_last_good_value() {
+    let h = setup(true).await;
+    mount_upstream(&h, "value-A").await;
+    assert_eq!(call(&h).await, 200);
+
+    // op fails (a 1Password 429 or an outage) while B is waiting there.
+    {
+        let mut s = h.fake.lock().unwrap();
+        s.values.insert(REF.into(), "value-B".into());
+        s.available = false;
+    }
+    let resp = refresh(&h, Some(json!({ "reference": REF }))).await;
+    resp.assert_status_ok();
+    let text = resp.text();
+    assert!(!text.contains("value-"), "response leaks a value: {text}");
+    let body: Value = resp.json();
+    assert_eq!(
+        body,
+        json!({ "results": [{ "reference": REF, "status": "failed_kept_previous" }] })
+    );
+
+    // One op_refresh_failed entry: the reference, no value, no op output.
+    let rows = logged(&h, "op_refresh_failed", 1).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].level, "warn");
+    let fields = rows[0].fields.clone().unwrap();
+    assert_eq!(fields["reference"], REF);
+    assert_eq!(fields["kept_previous"], true);
+    let dump = format!("{:?}", rows[0]);
+    assert!(!dump.contains("value-"), "log leaks a value: {dump}");
+    assert!(
+        !dump.contains("op unavailable"),
+        "log echoes op's error: {dump}"
+    );
+
+    // The next proxied call still injects A.
+    assert_eq!(call(&h).await, 200, "last good value still served");
+    mount_upstream(&h, "value-B").await;
+    assert_ne!(call(&h).await, 200, "B was never published");
+}
+
+#[tokio::test]
+async fn failed_refresh_with_nothing_cached_stays_degraded() {
+    let h = setup(false).await;
+    mount_upstream(&h, "value-A").await;
+    let body: Value = refresh(&h, None).await.json();
+    assert_eq!(body["results"][0]["status"], "failed");
+    assert_eq!(call(&h).await, 503, "nothing to keep: still degraded");
+    let rows = logged(&h, "op_refresh_failed", 1).await;
+    assert_eq!(rows[0].fields.clone().unwrap()["kept_previous"], false);
+}
+
+#[tokio::test]
+async fn interrupted_refresh_leaves_the_cache_and_a_later_one_succeeds() {
+    let h = setup(true).await;
+    mount_upstream(&h, "value-A").await;
+    assert_eq!(call(&h).await, 200);
+
+    // op hangs; the operator's request is dropped before it answers.
+    h.fake.lock().unwrap().blocked = true;
+    let dropped = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        refresh(&h, Some(json!({ "reference": REF }))),
+    )
+    .await;
+    assert!(
+        dropped.is_err(),
+        "the refresh should still be waiting on op"
+    );
+    assert!(h.fake.lock().unwrap().entered, "the read had started");
+    assert_eq!(call(&h).await, 200, "A is still served while op hangs");
+
+    // op comes back, but the abandoned read fails; B waits in 1Password.
+    {
+        let mut s = h.fake.lock().unwrap();
+        s.values.insert(REF.into(), "value-B".into());
+        s.available = false;
+        s.blocked = false;
+    }
+    assert_eq!(call(&h).await, 200, "A survives the abandoned refresh");
+    h.fake.lock().unwrap().available = true;
+
+    // A later refresh is not wedged by the abandoned one.
+    mount_upstream(&h, "value-B").await;
+    let body: Value = refresh(&h, Some(json!({ "reference": REF }))).await.json();
+    assert_eq!(body["results"][0]["status"], "refreshed");
+    assert_eq!(call(&h).await, 200, "next call injects B");
 }
