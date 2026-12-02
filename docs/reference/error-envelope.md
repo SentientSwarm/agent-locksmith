@@ -36,7 +36,8 @@ Proxy-path types and codes are listed in the [wire contract](wire-contract.md#er
 
 | HTTP | type | code | When |
 |------|------|------|------|
-| 401 | `auth_error` | `invalid_credential` | Bearer missing, malformed, unknown public_id, wrong-namespace, expired, revoked, secret-mismatch — any reason at all. The wire **does not** distinguish between these (see Q-8 below). |
+| 401 | `auth_error` | `invalid_credential` | Bearer missing, malformed, unknown public_id, wrong-namespace, expired with a wrong secret, revoked, secret-mismatch — any reason at all. The wire **does not** distinguish between these (see Q-8 below). |
+| 401 | `auth_error` | `expired` | The agent has expired and the caller presented its right secret. Returned only when the secret matches; an expired agent with a wrong secret gets `invalid_credential`. |
 | 401 | `auth_error` | `internal_error` | Internal failure during auth (DB unreachable, etc.). The audit log carries the discriminating cause. |
 | 403 | `authz_error` | `tool_not_allowed` | Valid identity, but ACL denies or the explicit account binding is missing; inspect the operator audit reason. |
 | 403 | `authorization_error` | `request_not_allowed` | The route's [request policy](cli-reference.md#route-request-policy) refuses the request's method or path (no allow rule matches, a deny rule matches, the path is not canonical, or a method-override header was sent). Refused before any rate limit, credential or upstream work; audit `request_policy_denied` carries `details.reason`. |
@@ -62,13 +63,13 @@ Proxy-path types and codes are listed in the [wire contract](wire-contract.md#er
 
 ## Q-8: existence-leak avoidance
 
-You'll notice the table above collapses six different bearer-failure modes into a single 401 / `invalid_credential`. This is deliberate:
+You'll notice the table above collapses the bearer-failure modes into a single 401 / `invalid_credential`. This is deliberate:
 
-> **An attacker who can probe the wire must not be able to distinguish "this public_id doesn't exist" from "this public_id exists but the secret is wrong" from "this public_id was revoked".**
+> **An attacker who can probe the wire must not be able to distinguish "this public_id doesn't exist" from "this public_id exists but the secret is wrong" from "this public_id was revoked" or "this public_id has expired".**
 
 If we returned `code: unknown_public_id` vs `code: secret_mismatch`, an attacker scanning a range of public_ids could enumerate which ones exist on the system without ever guessing a secret. We don't.
 
-The audit log's `details.reason` field carries the exact discriminator — `missing_credential`, `malformed_token`, `wrong_namespace`, `unknown_public_id`, `secret_mismatch`, `expired` — for the **operator** to investigate. The wire stays uniform.
+The audit log's `details.reason` field carries the exact discriminator — `missing_credential`, `malformed_token`, `wrong_namespace`, `unknown_public_id`, `secret_mismatch`, `expired` — for the **operator** to investigate. The wire stays uniform. The one exception is `expired`: Locksmith verifies the secret first, so only a caller who holds the right secret learns that its agent has expired. An expired agent with a wrong secret is logged as `secret_mismatch`.
 
 ## Examples
 
