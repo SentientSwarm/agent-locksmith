@@ -21,5 +21,5 @@ pub mod validator;
 pub use authenticator::MtlsAuthenticator;
 pub use blocklist::Blocklist;
 pub use crl::{CrlState, CrlStore};
-pub use revocation::Revocation;
+pub use revocation::{Revocation, RevocationSources};
 pub use validator::{MtlsError, MtlsIdentity, MtlsValidator};

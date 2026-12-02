@@ -1,9 +1,9 @@
 //! T6.3/T6.4 — revocation sources for the running agent listener.
 //!
-//! Builds the CRL store and the local emergency blocklist named by
-//! `listen.mtls`, attaches them to the validator, and keeps them fresh.
-//! Only CRLs signed by the agent CA bundle are applied (see
-//! `CrlStore::trusting`).
+//! Builds the CRL store and the local emergency blocklist a listener
+//! names (`RevocationSources`), attaches them to its validator, and keeps
+//! them fresh. Only CRLs signed by that listener's CA bundle are applied
+//! (see `CrlStore::trusting`).
 //!
 //! CRL: before the listener serves, the last good CRL is reloaded from
 //! `cache_path` (each issuer's block is re-verified; one past `nextUpdate`
@@ -14,7 +14,7 @@
 //! the previous snapshot and is retried after at most `CRL_RETRY` instead
 //! of a full `crl_refresh_interval_seconds`. Until some CRL has been
 //! applied, the validator refuses every mTLS client (fail closed). The
-//! fetch trusts the built-in roots plus the agent CA bundle and
+//! fetch trusts the built-in roots plus the listener's CA bundle and
 //! `tls.upstream_ca_bundle`.
 //!
 //! Blocklist: re-read every `blocklist_reload_interval_seconds` when its
@@ -31,7 +31,32 @@ use tracing::{error, info, warn};
 /// Retry delay after a failed CRL fetch (capped by the refresh interval).
 const CRL_RETRY: Duration = Duration::from_secs(30);
 
+/// The revocation settings of one mTLS listener, independent of which
+/// config block they came from. `listener` labels the log lines.
+#[derive(Debug, Clone, Copy)]
+pub struct RevocationSources<'a> {
+    pub listener: &'static str,
+    pub crl_url: Option<&'a str>,
+    pub crl_refresh_interval_seconds: u64,
+    pub blocklist_path: Option<&'a Path>,
+    pub blocklist_reload_interval_seconds: u64,
+}
+
+impl MtlsConfig {
+    /// The agent listener's revocation settings.
+    pub fn revocation_sources(&self) -> RevocationSources<'_> {
+        RevocationSources {
+            listener: "agent",
+            crl_url: self.crl_url.as_deref(),
+            crl_refresh_interval_seconds: self.crl_refresh_interval_seconds,
+            blocklist_path: self.blocklist_path.as_deref(),
+            blocklist_reload_interval_seconds: self.blocklist_reload_interval_seconds,
+        }
+    }
+}
+
 struct CrlSource {
+    listener: &'static str,
     store: Arc<CrlStore>,
     url: String,
     period: Duration,
@@ -46,7 +71,12 @@ impl CrlSource {
             && let Some(pem) = self.store.to_pem()
             && let Err(e) = write_atomic(&self.cache_path, pem.as_bytes())
         {
-            warn!(path = %self.cache_path.display(), error = %e, "CRL cache write failed");
+            warn!(
+                listener = self.listener,
+                path = %self.cache_path.display(),
+                error = %e,
+                "CRL cache write failed"
+            );
         }
         ok
     }
@@ -57,9 +87,18 @@ impl CrlSource {
         };
         let n = self.store.apply_cached(&body);
         if self.store.in_force() {
-            info!(path = %self.cache_path.display(), revoked_count = n, "last good CRL reloaded");
+            info!(
+                listener = self.listener,
+                path = %self.cache_path.display(),
+                revoked_count = n,
+                "last good CRL reloaded"
+            );
         } else {
-            warn!(path = %self.cache_path.display(), "no usable CRL in the cache");
+            warn!(
+                listener = self.listener,
+                path = %self.cache_path.display(),
+                "no usable CRL in the cache"
+            );
         }
     }
 }
@@ -72,28 +111,34 @@ pub struct Revocation {
 
 impl Revocation {
     /// Load every configured source. Reloads the cached CRL and performs
-    /// the initial fetch. `ca_bundle_pem` is the agent CA bundle, which
+    /// the initial fetch. `ca_bundle_pem` is the listener's CA bundle, which
     /// also signs CRLs; `fetch_roots` are extra TLS roots for the fetch;
     /// `cache_path` holds the last good CRL.
     pub async fn load(
-        cfg: &MtlsConfig,
+        cfg: &RevocationSources<'_>,
         ca_bundle_pem: &str,
         fetch_roots: &[PathBuf],
         cache_path: &Path,
     ) -> Result<Self, String> {
-        let blocklist = cfg.blocklist_path.as_ref().map(|path| {
+        let blocklist = cfg.blocklist_path.map(|path| {
             let list = Arc::new(Blocklist::open(path));
-            info!(path = %path.display(), serials = list.len(), "mtls blocklist loaded");
+            info!(
+                listener = cfg.listener,
+                path = %path.display(),
+                serials = list.len(),
+                "mtls blocklist loaded"
+            );
             (list, interval(cfg.blocklist_reload_interval_seconds))
         });
         let mut crl = None;
         let mut crl_ok = true;
-        if let Some(url) = cfg.crl_url.as_ref() {
+        if let Some(url) = cfg.crl_url {
             let source = CrlSource {
+                listener: cfg.listener,
                 store: Arc::new(
                     CrlStore::trusting(ca_bundle_pem).map_err(|e| format!("mtls crl: {e}"))?,
                 ),
-                url: url.clone(),
+                url: url.to_string(),
                 period: interval(cfg.crl_refresh_interval_seconds),
                 client: crl::fetch_client(fetch_roots),
                 cache_path: cache_path.to_path_buf(),
@@ -102,6 +147,7 @@ impl Revocation {
             crl_ok = source.refresh().await;
             if !source.store.in_force() {
                 error!(
+                    listener = cfg.listener,
                     url = %url,
                     "no CRL in force: fetch failed and no valid cached CRL; \
                      mTLS clients are refused until a CRL is applied"

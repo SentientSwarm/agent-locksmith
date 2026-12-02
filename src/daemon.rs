@@ -374,14 +374,6 @@ async fn run_owned(
                 )
             })?;
             drop(snap);
-            let ca_pem = std::fs::read_to_string(&mtls_cfg.ca_bundle_path).map_err(|e| {
-                DaemonError::AdminConfig(format!(
-                    "read mtls.ca_bundle_path {}: {e}",
-                    mtls_cfg.ca_bundle_path.display()
-                ))
-            })?;
-            let validator = crate::mtls::MtlsValidator::new(&ca_pem)
-                .map_err(|e| DaemonError::AdminConfig(format!("mtls validator: {e}")))?;
             let db_path = shared_config
                 .load()
                 .database
@@ -390,22 +382,21 @@ async fn run_owned(
                 .ok_or_else(|| {
                     DaemonError::AdminConfig("auth_mode mtls/both requires `database.path`".into())
                 })?;
-            // The last good CRL lives beside the database (the state dir).
-            let crl_cache = db_path.with_file_name("mtls-crl-cache.pem");
-            let mut fetch_roots = vec![mtls_cfg.ca_bundle_path.clone()];
-            if let Some(extra) = shared_config
+            let upstream_ca = shared_config
                 .load()
                 .tls
                 .as_ref()
-                .and_then(|t| t.upstream_ca_bundle.clone())
-            {
-                fetch_roots.push(extra);
-            }
-            let revocation =
-                crate::mtls::Revocation::load(&mtls_cfg, &ca_pem, &fetch_roots, &crl_cache)
-                    .await
-                    .map_err(DaemonError::AdminConfig)?;
-            let validator = Arc::new(revocation.attach(validator));
+                .and_then(|t| t.upstream_ca_bundle.clone());
+            let (validator, revocation) = build_mtls_validator(
+                &mtls_cfg.ca_bundle_path,
+                "mtls.ca_bundle_path",
+                &mtls_cfg.revocation_sources(),
+                &db_path,
+                "mtls-crl-cache.pem",
+                upstream_ca,
+            )
+            .await?;
+            let validator = Arc::new(validator);
             // Reuse the AgentRepository from the admin substrate when
             // available; fall back to a fresh open against the same DB.
             let pool = migrations::open_and_migrate(&db_path).await?;
@@ -1411,6 +1402,37 @@ async fn finish_task<T>(task: &mut tokio::task::JoinHandle<T>) {
         task.abort();
         let _ = task.await;
     }
+}
+
+/// Build a client-certificate validator for one mTLS listener and load its
+/// revocation sources (T6.3/T6.4). Reads the listener's CA bundle, keeps the
+/// last good CRL in `crl_cache_name` beside the database, and fetches the CRL
+/// trusting that CA bundle plus `tls.upstream_ca_bundle`. The caller spawns
+/// `Revocation::run` after its own fallible startup steps.
+async fn build_mtls_validator(
+    ca_bundle_path: &std::path::Path,
+    ca_config_key: &str,
+    sources: &crate::mtls::RevocationSources<'_>,
+    db_path: &std::path::Path,
+    crl_cache_name: &str,
+    upstream_ca_bundle: Option<std::path::PathBuf>,
+) -> Result<(crate::mtls::MtlsValidator, crate::mtls::Revocation), DaemonError> {
+    let ca_pem = std::fs::read_to_string(ca_bundle_path).map_err(|e| {
+        DaemonError::AdminConfig(format!(
+            "read {ca_config_key} {}: {e}",
+            ca_bundle_path.display()
+        ))
+    })?;
+    let validator = crate::mtls::MtlsValidator::new(&ca_pem)
+        .map_err(|e| DaemonError::AdminConfig(format!("mtls validator: {e}")))?;
+    // The last good CRL lives beside the database (the state dir).
+    let crl_cache = db_path.with_file_name(crl_cache_name);
+    let mut fetch_roots = vec![ca_bundle_path.to_path_buf()];
+    fetch_roots.extend(upstream_ca_bundle);
+    let revocation = crate::mtls::Revocation::load(sources, &ca_pem, &fetch_roots, &crl_cache)
+        .await
+        .map_err(DaemonError::AdminConfig)?;
+    Ok((revocation.attach(validator), revocation))
 }
 
 #[cfg(test)]
