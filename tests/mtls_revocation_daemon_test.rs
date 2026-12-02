@@ -269,6 +269,33 @@ database:
         )
     }
 
+    /// `operator_auth_failure` rows with `auth_method` mtls and decision
+    /// denied, oldest first, as `(details.reason, details.serial_hex)`.
+    /// Only a certificate that passed the handshake but failed validation
+    /// leaves a `reason` other than `unknown_cert_identity`.
+    async fn operator_cert_failures(&self) -> Vec<(String, Option<String>)> {
+        let pool = migrations::open_and_migrate(&self.dir.path().join("locksmith.db"))
+            .await
+            .unwrap();
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT details FROM audit WHERE event = 'operator_auth_failure' \
+             AND decision = 'denied' AND auth_method = 'mtls' ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        rows.into_iter()
+            .map(|(details,)| {
+                let d: serde_json::Value = serde_json::from_str(&details).unwrap();
+                (
+                    d["reason"].as_str().unwrap().to_string(),
+                    d["serial_hex"].as_str().map(str::to_string),
+                )
+            })
+            .collect()
+    }
+
     fn operator_client(&self, identity_pem: Option<&str>) -> reqwest::Client {
         let mut builder = reqwest::Client::builder().add_root_certificate(
             reqwest::Certificate::from_pem(self.pki.ca_pem.as_bytes()).unwrap(),
@@ -563,6 +590,14 @@ async fn admin_https_blocklisted_operator_is_refused_and_reload_applies() {
         (401, Some("invalid_credential".into())),
         "blocklisted from startup"
     );
+    assert_eq!(
+        site.operator_cert_failures().await,
+        vec![(
+            "revoked_by_blocklist".to_string(),
+            Some(ALICE_SERIAL_HEX.to_string())
+        )],
+        "one audit row names the reason and serial"
+    );
     let bob = site.bob();
     assert_eq!(
         daemon.operator_agents(&bob, None).await.0,
@@ -584,6 +619,14 @@ async fn admin_https_blocklisted_operator_is_refused_and_reload_applies() {
         let got = daemon.operator_agents(&bob, None).await;
         if got.0 == 401 {
             assert_eq!(got.1.as_deref(), Some("invalid_credential"));
+            let rows = site.operator_cert_failures().await;
+            assert_eq!(
+                rows.last(),
+                Some(&(
+                    "revoked_by_blocklist".to_string(),
+                    Some(BOB_SERIAL_HEX.to_string())
+                ))
+            );
             break;
         }
         assert!(
@@ -609,6 +652,13 @@ async fn admin_https_both_mode_refuses_a_blocklisted_certificate_even_with_a_bea
         daemon.operator_agents(&site.alice(), Some(&bearer)).await,
         (401, Some("invalid_credential".into())),
         "a refused certificate is not retried with the bearer token"
+    );
+    assert_eq!(
+        site.operator_cert_failures().await,
+        vec![(
+            "revoked_by_blocklist".to_string(),
+            Some(ALICE_SERIAL_HEX.to_string())
+        )]
     );
     assert_eq!(daemon.operator_agents(&site.bob(), None).await.0, 200);
     assert_eq!(
@@ -668,6 +718,14 @@ async fn admin_https_crl_revoked_operator_is_refused() {
         "serial on the operator CA's CRL"
     );
     assert_eq!(
+        site.operator_cert_failures().await,
+        vec![(
+            "revoked_by_crl".to_string(),
+            Some(ALICE_SERIAL_HEX.to_string())
+        )],
+        "one audit row names the reason and serial"
+    );
+    assert_eq!(
         daemon.operator_agents(&site.bob(), None).await.0,
         200,
         "an operator certificate the CRL does not list"
@@ -686,6 +744,13 @@ async fn admin_https_both_mode_refuses_a_crl_revoked_certificate_even_with_a_bea
         daemon.operator_agents(&site.alice(), Some(&bearer)).await,
         (401, Some("invalid_credential".into())),
         "a CRL-revoked certificate is not retried with the bearer token"
+    );
+    assert_eq!(
+        site.operator_cert_failures().await,
+        vec![(
+            "revoked_by_crl".to_string(),
+            Some(ALICE_SERIAL_HEX.to_string())
+        )]
     );
     assert_eq!(daemon.operator_agents(&site.bob(), None).await.0, 200);
     daemon.stop().await;
@@ -728,6 +793,10 @@ async fn admin_https_crl_from_an_untrusted_signer_is_not_applied() {
         200,
         "a CRL not signed by the operator CA must not change revocation state"
     );
+    assert!(
+        site.operator_cert_failures().await.is_empty(),
+        "no refusal, so no audit row"
+    );
     daemon.stop().await;
 }
 
@@ -753,6 +822,14 @@ async fn admin_https_operator_certificates_are_refused_until_a_crl_is_in_force()
             "{who}: no CRL in force, so revocation status is unknown"
         );
     }
+    assert_eq!(
+        site.operator_cert_failures().await,
+        vec![
+            ("crl_unavailable".to_string(), None),
+            ("crl_unavailable".to_string(), None)
+        ],
+        "one row per refused certificate, with no serial"
+    );
     let bearer = site.operator_bearer.clone();
     assert_eq!(
         daemon
@@ -784,6 +861,14 @@ async fn admin_https_operator_certificates_are_refused_until_a_crl_is_in_force()
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(daemon.operator_agents(&alice, None).await.0, 401);
+    assert_eq!(
+        site.operator_cert_failures().await.last(),
+        Some(&(
+            "revoked_by_crl".to_string(),
+            Some(ALICE_SERIAL_HEX.to_string())
+        )),
+        "once the CRL applies, the refusal names the revocation"
+    );
     daemon.stop().await;
 }
 

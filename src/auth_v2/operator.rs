@@ -21,6 +21,7 @@
 
 use super::AuthError;
 use crate::argon2_helper;
+use crate::mtls::MtlsError;
 use crate::repo::audit::{AuditEvent, AuditRepository, Decision, EventClass};
 use crate::token::{self, TokenNamespace};
 use secrecy::SecretString;
@@ -205,6 +206,33 @@ impl OperatorAuthenticator {
         drop(records);
         self.audit_cert_identity_failure(cert_identity).await;
         Err(AuthError::InvalidCredential)
+    }
+
+    /// Audit a client certificate that completed the TLS handshake but
+    /// failed `MtlsValidator::validate`. Emits `operator_auth_failure`
+    /// with `auth_method=mtls`, `details.reason` from
+    /// `MtlsError::audit_reason` and `details.serial_hex` for the
+    /// revocation refusals (null otherwise).
+    pub async fn audit_certificate_failure(&self, error: &MtlsError) {
+        let Some(repo) = &self.audit else {
+            return;
+        };
+        let event = AuditEvent {
+            ts_ms: now_ms(),
+            event_class: EventClass::Security,
+            event: "operator_auth_failure".to_string(),
+            decision: Decision::Denied,
+            auth_method: Some("mtls".to_string()),
+            details: Some(json!({
+                "reason": error.audit_reason(),
+                "message": error.to_string(),
+                "serial_hex": error.revoked_serial(),
+            })),
+            ..AuditEvent::default()
+        };
+        if let Err(e) = repo.record(&event).await {
+            tracing::warn!(error = %e, "operator certificate audit write failed");
+        }
     }
 
     async fn audit_cert_identity_failure(&self, cert_identity: &str) {

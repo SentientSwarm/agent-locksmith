@@ -12,7 +12,7 @@ import pytest
 
 from fakes.pki import CA
 from fakes.tls_crl import CrlServer
-from fakes.tls_pki import client_context, https, serial_hex, server_files, wait_for
+from fakes.tls_pki import client_context, https, now_ms, serial_hex, server_files, wait_for
 from harness.target import free_port
 
 case = pytest.mark.case
@@ -76,6 +76,31 @@ def ok(adm, key):
     return call(adm, key).status == 200
 
 
+def operator_failures(target, since_ms, reason):
+    """operator_auth_failure rows (auth_method mtls) with details.reason, via `locksmith audit`.
+    docs/operator/runbooks/mtls-revocation.md#3-verify-the-revoke-landed."""
+    rows = target.cli(
+        "audit", "query", "--event-class", "security", "--since-ms", str(since_ms), "--limit", "200"
+    )
+    assert rows.code == 0, rows.err
+    return [
+        r
+        for r in (rows.json or [])
+        if r.get("event") == "operator_auth_failure"
+        and r.get("auth_method") == "mtls"
+        and (r.get("details") or {}).get("reason") == reason
+    ]
+
+
+def assert_failure_row(target, since_ms, reason, serial):
+    """A denied operator_auth_failure row names the reason, with serial_hex or null."""
+    rows = wait_for(lambda: operator_failures(target, since_ms, reason), 5)
+    assert rows, f"no operator_auth_failure reason={reason} audit row"
+    row = rows[-1]
+    assert row.get("decision") == "denied"
+    assert row["details"].get("serial_hex") == serial
+
+
 @case("SMK-TLS-052", area="TLS", kind="positive", covers=[REVOCATION, LIST])
 def test_operator_certificate_with_a_blocklist_configured(adm):
     """docs/reference/config.md#listenadmin_https: with blocklist_path set and the serial
@@ -94,9 +119,11 @@ def test_operator_certificate_with_a_blocklist_configured(adm):
 def test_revoked_operator_certificate_is_refused(adm):
     """docs/operator/runbooks/mtls-revocation.md#1-emergency-revoke-immediately, applied to
     listen.admin_https.mtls.blocklist_path: `locksmith mtls revoke` adds the serial, and
-    within the reload interval the certificate gets 401 invalid_credential. Another
+    within the reload interval the certificate gets 401 invalid_credential, with an
+    operator_auth_failure row naming revoked_by_blocklist and the serial. Another
     certificate from the same CA keeps working."""
     t = adm["t"]
+    since = now_ms()
     revoke = t.cli(
         "mtls",
         "revoke",
@@ -114,6 +141,7 @@ def test_revoked_operator_certificate_is_refused(adm):
     response = call(adm, "a")
     assert response.status == 401
     assert response.code == "invalid_credential"
+    assert_failure_row(t, since, "revoked_by_blocklist", serial_hex(adm["a"]))
     assert ok(adm, "b"), "an unrevoked operator certificate was refused"
 
 
@@ -186,12 +214,15 @@ def admc(target_factory, admin_crl):
 def test_no_crl_in_force_refuses_operator_certificates(admc, admin_crl):
     """docs/operator/runbooks/mtls-revocation.md#2-standard-crl-revocation, applied to
     listen.admin_https.mtls.crl_url: with neither a fetched nor a cached CRL, revocation
-    cannot be checked, so every operator certificate gets 401 invalid_credential."""
+    cannot be checked, so every operator certificate gets 401 invalid_credential and an
+    operator_auth_failure row naming crl_unavailable (no serial)."""
     assert admin_crl.fetches >= 1, "the daemon never fetched crl_url before serving"
+    since = now_ms()
     for key in ("a", "b"):
         response = call(admc, key)
         assert response.status == 401
         assert response.code == "invalid_credential"
+    assert_failure_row(admc["t"], since, "crl_unavailable", None)
 
 
 @case("SMK-TLS-056", area="TLS", kind="positive", covers=[REVOCATION, LIST])
@@ -218,8 +249,10 @@ def test_trusted_crl_restores_operator_access(admc, admin_crl):
 def test_crl_revoked_operator_certificate_is_refused(admc, admin_crl):
     """docs/operator/runbooks/mtls-revocation.md#2-standard-crl-revocation, applied to
     listen.admin_https.mtls.crl_url: a serial on the operator CA's CRL is refused within
-    the refresh interval with 401 invalid_credential; another certificate from the same CA
+    the refresh interval with 401 invalid_credential and an operator_auth_failure audit row
+    naming revoked_by_crl and the serial; another certificate from the same CA
     keeps working."""
+    since = now_ms()
     admin_crl.serve(admc["ca"].crl(revoked=(admc["b"].serial,)))
     assert wait_for(lambda: not ok(admc, "b"), RELOAD_S + 5), (
         "CRL-revoked operator certificate still authenticates"
@@ -227,4 +260,5 @@ def test_crl_revoked_operator_certificate_is_refused(admc, admin_crl):
     response = call(admc, "b")
     assert response.status == 401
     assert response.code == "invalid_credential"
+    assert_failure_row(admc["t"], since, "revoked_by_crl", serial_hex(admc["b"]))
     assert ok(admc, "a"), "an unrevoked operator certificate was refused"

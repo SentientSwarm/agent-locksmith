@@ -45,6 +45,35 @@ pub enum MtlsError {
     CrlUnavailable,
 }
 
+impl MtlsError {
+    /// Stable audit reason string for this refusal. Both the agent
+    /// listener's `mtls_auth_failure` rows and the operator listener's
+    /// `operator_auth_failure` rows record it as `details.reason`.
+    pub fn audit_reason(&self) -> &'static str {
+        match self {
+            MtlsError::UntrustedChain => "untrusted_chain",
+            MtlsError::Expired => "cert_expired",
+            MtlsError::NotYetValid => "cert_not_yet_valid",
+            MtlsError::MalformedCert(_) => "malformed_cert",
+            MtlsError::NoIdentity => "no_identity",
+            MtlsError::RevokedByCRL { .. } => "revoked_by_crl",
+            MtlsError::RevokedByBlocklist { .. } => "revoked_by_blocklist",
+            MtlsError::CrlUnavailable => "crl_unavailable",
+        }
+    }
+
+    /// Serial (lower-case hex) of the certificate a revocation check
+    /// refused; `None` for every other refusal.
+    pub fn revoked_serial(&self) -> Option<&str> {
+        match self {
+            MtlsError::RevokedByCRL { serial } | MtlsError::RevokedByBlocklist { serial } => {
+                Some(serial)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Validated identity extracted from a peer certificate. `kind` says
 /// where the identity came from (`cn` / `san_dns` / `san_uri`); audit
 /// rows record this so operators can see the binding shape.

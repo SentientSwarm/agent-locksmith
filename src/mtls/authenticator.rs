@@ -90,22 +90,8 @@ impl MtlsAuthenticator {
         // identity was produced (m6-mtls-revocation runbook: `.details.serial_hex`).
         let serial = identity
             .map(|i| i.serial_hex.clone())
-            .or_else(|| match error {
-                MtlsError::RevokedByCRL { serial } | MtlsError::RevokedByBlocklist { serial } => {
-                    Some(serial.clone())
-                }
-                _ => None,
-            });
-        let kind = match error {
-            MtlsError::UntrustedChain => "untrusted_chain",
-            MtlsError::Expired => "cert_expired",
-            MtlsError::NotYetValid => "cert_not_yet_valid",
-            MtlsError::MalformedCert(_) => "malformed_cert",
-            MtlsError::NoIdentity => "no_identity",
-            MtlsError::RevokedByCRL { .. } => "revoked_by_crl",
-            MtlsError::RevokedByBlocklist { .. } => "revoked_by_blocklist",
-            MtlsError::CrlUnavailable => "crl_unavailable",
-        };
+            .or_else(|| error.revoked_serial().map(str::to_string));
+        let kind = error.audit_reason();
         let msg = error.to_string();
         // Audit emit happens on a tokio task because authenticate_cert
         // currently calls this from a sync error path. The cost is

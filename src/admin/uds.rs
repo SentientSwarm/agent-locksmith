@@ -423,7 +423,10 @@ async fn operator_auth_middleware(
             (AuthMode::Mtls, Some(der)) | (AuthMode::Both, Some(der)) => {
                 let identity = match mtls.validator.validate(&der) {
                     Ok(id) => id,
-                    Err(_) => return error_response(AuthError::InvalidCredential),
+                    Err(e) => {
+                        state.operator_auth.audit_certificate_failure(&e).await;
+                        return error_response(AuthError::InvalidCredential);
+                    }
                 };
                 match state
                     .operator_auth
