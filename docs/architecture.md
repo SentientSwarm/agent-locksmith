@@ -87,7 +87,7 @@ repository. These are the forced parts.
 | Rust 1.94.0 is the tested compiler | Builds use the recipe in [build identity](development/build-identity.md). The version selects the compiler and isn't a minimum supported version. |
 | The repository is public | Docs, ADRs and tests name no private host, organization or deployment. Decisions first recorded in private notes are restated as ADRs here. |
 | GitHub Actions is off | The gates are local CI and a two-engine local review, and changes land on `main` without a pull request ([branching](development/branching.md), [local CI](development/local-ci.md)). |
-| Egress control is not Locksmith's to enforce alone | A route marked `egress: proxied` goes through a configured egress proxy, or the surrounding infrastructure enforces egress. With neither, the route fails closed (`src/config.rs:67-76`, `src/client_pool.rs:35-45`). |
+| Egress control is not Locksmith's to enforce alone | Under `egress.mode: pipelock`, a route marked `egress: proxied` goes through the configured egress proxy. Under `external`, Locksmith connects directly and assumes, without checking, that the network enforces egress. With neither a mode nor a proxy, a proxied route is refused (`src/config.rs:67-76`, `src/client_pool.rs:35-45`, `:260-269`). |
 | Upstream providers decide what a credential can do | Locksmith can only narrow a credential, with a route's request policy ([ADR-0006](adr/0006-route-request-policy.md)). It can't grant a scope the provider doesn't offer. |
 
 ## 3. Context and scope
@@ -133,9 +133,9 @@ The repository ships a systemd unit and an Incus container recipe. The admin API
 
 ## 4. Solution strategy
 
-Locksmith puts one authenticated, audited choke point between agents and upstream services. An
-agent can't reach a service except through a route, and a route carries the credential that the
-agent's account binding selects. Everything else follows from keeping that path short and
+Locksmith puts one authenticated, audited choke point between agents and upstream services. Through
+Locksmith, an agent reaches a service only by a route, and a route carries the credential that the
+agent's account binding selects. Making Locksmith an agent's only path needs network controls on the agent's host. Everything else follows from keeping that path short and
 checking it fully.
 
 Four decisions give that strategy its shape.
@@ -1123,4 +1123,4 @@ These areas are open. Each is listed rather than guessed at.
 | 2026-12-02 | Fixed the findings of the fourth, fifth and sixth doc check runs, and corrected the final check's four blocking findings after it ran (AGENT-465 D-005): the envelope covers only the errors that handlers raise, a seed catalog is validated only when it is applied, apart from the check on its own listener, the proxy rewrites `Location` and `Link` headers, and `/skill` with a client certificate; the health and skill endpoints need no credential only on `bearer` and `both` listeners, and under `mtls` the handshake requires a certificate; native MCP transport refusals are plain JSON and not JSON-RPC, and the config contract names `${VAR}` expansion; the blocklist and CRL cover the agent listener; agent expiry is checked at authentication on the bearer path only; the service resolver accepts a scheme's default port; `egress_proxy` alone counts as `pipelock`. Sections 1 to 4 changed in three places: §1.2's fourth goal and §4's matching row on refusals, and §2's row on the embedded database, which now says that only new `/api` proxying stops (AGENT-465 D-005). The §6.1 authenticate row now points to §5.2 for the no-certificate case. |
 | 2026-12-02 | Fixed the second verify's blocking findings in §5 and the admin UDS gate (AGENT-465 D-005): the admin HTTPS authentication cell now says that an operator's certificate replaces its token and that agents and `register` always send theirs; the 401 claim names the endpoints that ignore the header and the native MCP transport checks that run first; the upstream request rewrite includes the `Accept-Encoding` setting on inspected routes and the broker route's own key; and the UDS gate in §8 and Not yet documented names the token that each route takes, as CLAUDE.md now does. ADR-0008's example of what `cargo-about` left out is corrected too. Sections 1 to 4 did not change. |
 | 2026-12-02 | Fixed the third verify's blocking findings (AGENT-465): §3 no longer says a response can be wrapped, the §6.1 refusal table covers the refusals Locksmith raises, the `inbound_auth.token` warning sits in §6.2's agent port row, and the glossary's route and grant entries name `/mcp` and the `infra` kind. Sections 1 to 4 changed in one place: §3's upstream row. |
-| 2026-12-02 | Narrowed the landing review's claims (AGENT-465): egress enforcement covers only the traffic sent through a proxy, the Pipelock allowlist needs `--pipelock`, and the audit refusal starts once the write-health flag is set. Sections 1 to 4 changed in one place: §4's audit decision. |
+| 2026-12-02 | Narrowed the landing review's claims (AGENT-465): egress enforcement covers only the traffic sent through a proxy, the Pipelock allowlist needs `--pipelock`, and the audit refusal starts once the write-health flag is set. Sections 1 to 4 changed in three places: §2's egress row, §4's opening and §4's audit decision. |
