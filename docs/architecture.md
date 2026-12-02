@@ -819,7 +819,7 @@ refusal is the answer to one missing guarantee.
 | The selected OAuth session is missing, pending or can't refresh | 503 with an `oauth_` code | `src/proxy/oauth.rs:26-211` | [ADR-oauth-credentials](adr/oauth-credentials.md) |
 | The route's stored request policy no longer validates | 503 `request_policy_invalid` | `src/proxy/policy.rs:127-145` | [ADR-0006](adr/0006-route-request-policy.md) |
 | The database takes no writes | 503 `audit_unavailable` | `src/proxy.rs:506-510` | [ADR-fail-closed-on-audit-write-health](adr/fail-closed-on-audit-write-health.md) |
-| A route marked `egress: proxied` has nothing that enforces egress | 503 `egress_proxy_unconfigured` | `src/client_pool.rs:35-45` | None yet |
+| A route marked `egress: proxied` has neither `egress.mode` nor `egress_proxy` set | 503 `egress_proxy_unconfigured` | `src/client_pool.rs:35-45` | None yet |
 | The agent has no allowlist, or no selected account on the route | 403 `tool_not_allowed` | `src/auth_v2/agent.rs:50-62`, `src/proxy/admission.rs:55-59` | None yet |
 | The route's stored form differs from the one in the in-memory catalog | 503 `connection_not_active` | `src/proxy/admission.rs:50-54` | None yet |
 | A policy that redacts or blocks can't scan a body | 403 or 502 `inspection_blocked` | `src/inspection/config.rs:155-175` | None yet |
@@ -943,7 +943,7 @@ have no test that proves all of them; the table says so, and §11 lists them.
   - **2. Proxied requests are authorized, and audited or refused**
     - The default is no access.
     - One audit row per request, or a refusal while it can't be written.
-    - Nothing leaves a proxied route without enforced egress.
+    - A proxied route goes out only through a configured proxy, or under `egress.mode: external`.
     - A revoked agent client certificate is refused on the agent listener.
   - **3. Operator control is live, with no restart, for database state**
     - A removed binding, removed grant, disabled route or revoked agent takes effect on the next request.
@@ -1060,7 +1060,7 @@ These areas are open. Each is listed rather than guessed at.
   `benches/audit_write_bench.rs` measures audit writes.
 - **Decisions stated in §1.2, §2, §4, §5, §6, §7 and §8 with no ADR yet**: thirty-two decisions. The admin
   substrate is required and legacy mode is gone (3.0.0). A route marked `egress: proxied` fails closed
-  when nothing enforces egress. The tool ACL denies by default. State lives in one process with an
+  when neither `egress.mode` nor `egress_proxy` is set. The tool ACL denies by default. State lives in one process with an
   embedded SQLite database. The YAML config is read once, with no hot reload. One crate builds two
   binaries. Each kind of traffic gets its own listener, with its own auth mode. Migrations are forward-only, and the rollback
   is a restored backup. Two CLI commands work on the database file with the daemon stopped. An
@@ -1123,4 +1123,4 @@ These areas are open. Each is listed rather than guessed at.
 | 2026-12-02 | Fixed the findings of the fourth, fifth and sixth doc check runs, and corrected the final check's four blocking findings after it ran (AGENT-465 D-005): the envelope covers only the errors that handlers raise, a seed catalog is validated only when it is applied, apart from the check on its own listener, the proxy rewrites `Location` and `Link` headers, and `/skill` with a client certificate; the health and skill endpoints need no credential only on `bearer` and `both` listeners, and under `mtls` the handshake requires a certificate; native MCP transport refusals are plain JSON and not JSON-RPC, and the config contract names `${VAR}` expansion; the blocklist and CRL cover the agent listener; agent expiry is checked at authentication on the bearer path only; the service resolver accepts a scheme's default port; `egress_proxy` alone counts as `pipelock`. Sections 1 to 4 changed in three places: §1.2's fourth goal and §4's matching row on refusals, and §2's row on the embedded database, which now says that only new `/api` proxying stops (AGENT-465 D-005). The §6.1 authenticate row now points to §5.2 for the no-certificate case. |
 | 2026-12-02 | Fixed the second verify's blocking findings in §5 and the admin UDS gate (AGENT-465 D-005): the admin HTTPS authentication cell now says that an operator's certificate replaces its token and that agents and `register` always send theirs; the 401 claim names the endpoints that ignore the header and the native MCP transport checks that run first; the upstream request rewrite includes the `Accept-Encoding` setting on inspected routes and the broker route's own key; and the UDS gate in §8 and Not yet documented names the token that each route takes, as CLAUDE.md now does. ADR-0008's example of what `cargo-about` left out is corrected too. Sections 1 to 4 did not change. |
 | 2026-12-02 | Fixed the third verify's blocking findings (AGENT-465): §3 no longer says a response can be wrapped, the §6.1 refusal table covers the refusals Locksmith raises, the `inbound_auth.token` warning sits in §6.2's agent port row, and the glossary's route and grant entries name `/mcp` and the `infra` kind. Sections 1 to 4 changed in one place: §3's upstream row. |
-| 2026-12-02 | Narrowed the landing review's claims (AGENT-465): egress enforcement covers only the traffic sent through a proxy, the Pipelock allowlist needs `--pipelock`, and the audit refusal starts once the write-health flag is set. Sections 1 to 4 changed in three places: §2's egress row, §4's opening and §4's audit decision. |
+| 2026-12-02 | Narrowed the landing review's claims (AGENT-465): egress enforcement covers only the traffic sent through a proxy, the Pipelock allowlist needs `--pipelock`, and the audit refusal starts once the write-health flag is set. Sections 1 to 4 changed in three places: §2's egress row, §4's opening and §4's audit decision. §8's fail-closed row, §10's goal 2 and Not yet documented now name the settings that refuse a proxied route. |
