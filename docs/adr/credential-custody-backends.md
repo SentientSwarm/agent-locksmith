@@ -55,7 +55,7 @@ and the failure is logged.
 
 **An unresolvable credential is a loud 503.** Locksmith materializes only the credential that
 the agent's account binding selects. When a static credential fails, the request gets
-`503 credential_unresolved`, and nothing goes upstream (`src/proxy.rs:2689-2700`). The causes
+`503 credential_unresolved`, and nothing goes upstream (`src/proxy.rs:2692-2703`). The causes
 include these:
 
 - an environment variable that is unset or empty (`src/proxy/selection.rs:32-38`);
@@ -64,7 +64,7 @@ include these:
 - an `op://` reference that isn't in the cache (`src/proxy.rs:614-640`).
 
 The audit row is `credential_unavailable`, and its `details.credential_cause` tells the
-causes apart (`src/proxy.rs:2713-2716`). Stored and op failures also write an
+causes apart (`src/proxy.rs:2716-2719`). Stored and op failures also write an
 operational-log warning. Locksmith never falls back to another credential.
 
 **A sweeper retires sealed values nothing references.** It runs only when the credential

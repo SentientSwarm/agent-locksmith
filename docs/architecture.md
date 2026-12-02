@@ -371,7 +371,7 @@ refusal can therefore come first, depending on where the stream fails.
 | Upstream call (`src/proxy.rs:744-757`) | The upstream answers in time | 504 `timeout`, or 502 `upstream_error` | `timeout` or `upstream_error`, decision `error` |
 | Response type (`src/proxy.rs:1120-1131`) | The route's content-type allowlist, when it has one | 502 `response_content_type_disallowed` | The same name |
 | Response inspection (`src/proxy/inspect.rs:215-236`, `:326`, `:372`, `:404`) | Only when the route has an inspection policy | 502 `inspection_blocked` | An inspection row, security |
-| Response size (`src/proxy.rs:2523-2548`, `:1341-1392`) | The route's size cap. A route with redaction patterns buffers the response, and one over the cap is refused. Any other response is cut at the cap. An inspected event stream, or a body too large to scan, that goes on to redaction is also refused over 64 MiB, cap or not (`src/proxy.rs:1199-1216`) | 502 `response_size_exceeded` for a buffered response | `response_size_exceeded`, with `details.flow` `non_streaming`, or `streaming` for a cut |
+| Response size (`src/proxy.rs:2523-2548`, `:1344-1395`) | The route's size cap. A route with redaction patterns buffers the response, and one over the cap is refused. Any other response is cut at the cap. An inspected event stream, or a body too large to scan, that goes on to redaction is also refused over 64 MiB, cap or not (`src/proxy.rs:1199-1216`) | 502 `response_size_exceeded` for a buffered response | `response_size_exceeded`, with `details.flow` `non_streaming`, or `streaming` for a cut |
 | Response body (`src/proxy.rs:2502-2521`) | The body can be read from the upstream | 502 `upstream_error` | `upstream_body_read_error`, decision `error` |
 
 On a route with response controls, a redirect status comes back with its rewritten headers and no
@@ -379,7 +379,7 @@ body. None of the response rows apply to it (`src/proxy.rs:1104-1119`). When the
 and no response refusal applies, Locksmith returns its status and body to the agent. Redaction can replace
 matches in the body, and a streaming size cap can cut it. The headers come back without the hop-by-hop ones. When the request's `Host` header is a
 plain authority, a `Location` or `Link` value that points at the upstream is rewritten to the agent's `/api/<route>` address
-(`src/proxy.rs:1098-1102`, `:1311-1335`, `src/proxy/upstream_urls.rs:130-164`). It writes a `proxy_request` audit row of class proxy. The row's `status` is the upstream's status, and its
+(`src/proxy.rs:1098-1102`, `:1314-1338`, `src/proxy/upstream_urls.rs:130-164`). It writes a `proxy_request` audit row of class proxy. The row's `status` is the upstream's status, and its
 `decision` is `allowed`, or `error` for a 5xx. Its `details` name the credential mode
 (`auth_mode`), where the credential came from (`auth_source`), and for OAuth the session id and
 label. They never hold a credential (`src/proxy.rs:2308-2335`, `src/proxy.rs:2343-2367`). A response with

@@ -80,7 +80,7 @@ with freshly issued credentials, as [OAuth recovery](../operator/oauth-recovery.
 describes. For the Codex dialect, `locksmith oauth device-login` can replace it instead. A
 route with no session fails with `503 oauth_session_missing`. Each refusal leaves an
 `oauth_unavailable` audit row, with the cause in `details.oauth_cause`
-(`src/proxy.rs:2614-2617`). Nothing is sent upstream.
+(`src/proxy.rs:2617-2620`). Nothing is sent upstream.
 
 **Audit names the session, never the token.** Proxied rows carry `auth_mode` `oauth_pkce` or
 `oauth_device_code`, and an `oauth_session_id`. That id is 16 hex characters of a SHA-256
@@ -107,7 +107,7 @@ this profile when its upstream path contains `/backend-api/codex`
   `details.codex_body_fixup`.
 - Every request gets `OpenAI-Beta: responses=experimental`, replacing any value the agent sent.
   An agent's own `originator` header is kept; otherwise Locksmith sends the agent's name
-  (`src/proxy.rs:1057-1062`).
+  (`src/proxy.rs:1060-1065`).
 
 ## Consequences
 
