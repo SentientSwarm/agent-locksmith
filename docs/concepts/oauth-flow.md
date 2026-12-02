@@ -350,7 +350,9 @@ provider), `proxy::proxy_handler` does this:
    `/backend-api/codex`, case-insensitive), add
    `ChatGPT-Account-ID: <account_id>` from the session row.
    Skipped silently for sessions without an account_id (non-codex
-   OAuth providers don't use this header).
+   OAuth providers don't use this header). An agent's own
+   `ChatGPT-Account-ID` is dropped on codex routes, so the upstream
+   sees the session's value or none.
 6. **Route via egress.** Direct or through Pipelock per the
    registration's `egress` field.
 7. **Apply response controls.** Optional size cap, content-type

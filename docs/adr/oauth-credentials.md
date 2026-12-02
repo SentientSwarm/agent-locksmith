@@ -96,9 +96,9 @@ this profile when its upstream path contains `/backend-api/codex`
 - At each bootstrap and refresh, Locksmith reads `chatgpt_account_id` from the JWT payload of
   the access token the provider returned, without checking the signature. It stores the value
   as the session's `account_id` (`src/oauth/jwt.rs:62`, `src/oauth/session/write.rs:20`).
-- It sends that value as `ChatGPT-Account-ID` (`src/proxy.rs:1034-1038`). As built, it doesn't
-  strip a `ChatGPT-Account-ID` header the agent sent (`src/proxy.rs:888-907`), so the upstream
-  receives the agent's value as well.
+- It sends that value as `ChatGPT-Account-ID` (`src/proxy.rs:1037-1041`). It drops a
+  `ChatGPT-Account-ID` header the agent sent (`src/proxy.rs:898-900`), so the upstream
+  receives the selected session's value alone, or none.
 - On a path ending in `/responses`, a JSON object body gets `store: false` and `stream: true`.
   It gets default `instructions` when it has none, and loses `max_output_tokens`
   (`src/codex_body.rs:86-97`, `src/proxy.rs:685-686`).
@@ -129,9 +129,8 @@ this profile when its upstream path contains `/backend-api/codex`
   `instructions` text becomes something agents may come to rely on.
 - The agent's name reaches the provider as `originator`, so it can appear in the provider's
   dashboards.
-- The account header isn't yet fully Locksmith's. Because an agent's own
-  `ChatGPT-Account-ID` is forwarded, an agent can still name an account. Closing that gap
-  means stripping the header in code, as is done for `OpenAI-Beta`.
+- The account header is Locksmith's alone on Codex routes. An agent can't name an account,
+  because Locksmith drops its own `ChatGPT-Account-ID`, as it does for `OpenAI-Beta`.
 - Device login covers only OpenAI's dialect. Every other provider's refresh token is obtained
   outside Locksmith and passed to `locksmith oauth bootstrap`.
 
