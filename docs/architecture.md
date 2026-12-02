@@ -2,7 +2,7 @@
 system: agent-locksmith
 template: arc42, with C4 level 1 and 2 views
 status: all twelve sections written 2026-12-02; open areas are in Not yet documented
-describes: "SentientSwarm/agent-locksmith@fde1ceb"
+describes: "SentientSwarm/agent-locksmith@80b2a63"
 updated: 2026-12-02
 owner: John Stanford
 decisions: docs/adr/
@@ -1130,4 +1130,4 @@ These areas are open. Each is listed rather than guessed at.
 | 2026-12-02 | Fixed the third verify's blocking findings (AGENT-465): §3 no longer says a response can be wrapped, the §6.1 refusal table covers the refusals Locksmith raises, the `inbound_auth.token` warning sits in §6.2's agent port row, and the glossary's route and grant entries name `/mcp` and the `infra` kind. Sections 1 to 4 changed in one place: §3's upstream row. |
 | 2026-12-02 | Narrowed the landing review's claims (AGENT-465): egress enforcement covers only the traffic sent through a proxy, the Pipelock allowlist needs `--pipelock`, and the audit refusal starts once the write-health flag is set. Sections 1 to 4 changed in three places: §2's egress row, §4's opening and §4's audit decision. §8's fail-closed row, §10's goal 2 and Not yet documented now name the settings that refuse a proxied route. |
 | 2026-12-02 | Re-pinned to `2c78202` and moved the citations whose code had moved. Admin HTTPS checks operator certificates against its own blocklist and CRL. §5.1, §5.2, §5.3, §6.2, §6.3, §7, §8, §10, §12 and Not yet documented now say so, and §9 indexes ADR-admin-https-certificate-revocation. §6.1, §8 and §10 say that an expired agent gets `expired` only with its right secret (AGENT-496 D-004). |
-| 2026-12-02 | Re-pinned to `fde1ceb`. §5.2's upstream request rewrite row lists `ChatGPT-Account-ID` among the headers dropped on Codex routes, and §11 no longer lists a Codex account header entry. The OAuth ADR, the OAuth flow page and CLAUDE.md say the same (AGENT-500 D-005). |
+| 2026-12-02 | Re-pinned to `80b2a63`. §5.2's upstream request rewrite row lists `ChatGPT-Account-ID` among the headers dropped on Codex routes, and §11 no longer lists a Codex account header entry. The OAuth ADR, the OAuth flow page and CLAUDE.md say the same (AGENT-500 D-005). |
