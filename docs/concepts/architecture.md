@@ -132,8 +132,9 @@ requests: legacy mode was removed in 3.0.0 (AGENT-297). See
 ## When the database stops taking writes
 
 The audit row is the record of each request, so Locksmith does not proxy
-a request it cannot record (AGENT-251). An `AuditRepository` keeps one
-shared write-health flag:
+a request it cannot record (AGENT-251; see
+[ADR-fail-closed-on-audit-write-health](../adr/fail-closed-on-audit-write-health.md)).
+An `AuditRepository` keeps one shared write-health flag:
 
 - A failed audit insert sets it.
 - So does a failed write probe: every 2 seconds the daemon rewrites the
