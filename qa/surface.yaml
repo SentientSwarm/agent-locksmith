@@ -1494,6 +1494,12 @@ behaviours:
   - crl_unavailable
   - revoked_by_crl
   - revoked_by_blocklist
+- id: beh.admin-https.revocation
+  summary: CRL and blocklist refuse revoked operator certificates on admin HTTPS
+  audit_causes:
+  - crl_unavailable
+  - revoked_by_crl
+  - revoked_by_blocklist
 - id: beh.readyz.semantics
   summary: /readyz refuses unresolved config credentials
 - id: beh.audit.write-health

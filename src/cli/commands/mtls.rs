@@ -25,7 +25,8 @@ pub enum MtlsCmd {
         /// Hex-encoded cert serial (case-insensitive).
         serial: String,
         /// Path to the blocklist file. Must match
-        /// `listen.mtls.blocklist_path` in the daemon's config.
+        /// `listen.mtls.blocklist_path` or
+        /// `listen.admin_https.mtls.blocklist_path` in the daemon's config.
         #[arg(long)]
         blocklist_path: PathBuf,
         /// Optional reason — written as a `# comment` line above the

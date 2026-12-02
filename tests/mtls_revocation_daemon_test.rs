@@ -5,6 +5,9 @@
 //! emergency blocklist (including one added by `locksmith mtls revoke`
 //! while the daemon runs) or in the configured CRL is refused, as
 //! `docs/operator/runbooks/mtls-revocation.md` promises.
+//!
+//! `listen.admin_https.mtls.blocklist_path` does the same for operator
+//! certificates on admin HTTPS under `auth_mode: mtls` and `both`.
 
 use agent_locksmith::config::parse_config_str;
 use agent_locksmith::repo::AgentRepository;
@@ -23,6 +26,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const AGENT_SERIAL: u64 = 0x7a11;
 const AGENT_SERIAL_HEX: &str = "7a11";
+/// Operator certificates for admin HTTPS: alice and bob, same CA.
+const ALICE_SERIAL: u64 = 0x0a11ce;
+const ALICE_SERIAL_HEX: &str = "0a11ce";
+const BOB_SERIAL: u64 = 0x0b0b;
+const BOB_SERIAL_HEX: &str = "0b0b";
 
 struct Pki {
     ca_pem: String,
@@ -32,6 +40,19 @@ struct Pki {
     server_cert_pem: String,
     server_key_pem: String,
     agent_identity_pem: String,
+    alice_identity_pem: String,
+    bob_identity_pem: String,
+}
+
+fn client_identity(cn: &str, serial: u64, ca: &rcgen::Certificate, ca_key: &KeyPair) -> String {
+    let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    let mut dn = DistinguishedName::new();
+    dn.push(DnType::CommonName, cn);
+    params.distinguished_name = dn;
+    params.serial_number = Some(SerialNumber::from(serial));
+    let key = KeyPair::generate().unwrap();
+    let cert = params.signed_by(&key, ca, ca_key).unwrap();
+    format!("{}{}", cert.pem(), key.serialize_pem())
 }
 
 fn mint_pki() -> Pki {
@@ -100,6 +121,8 @@ fn mint_pki() -> Pki {
         server_cert_pem: server.pem(),
         server_key_pem: server_key.serialize_pem(),
         agent_identity_pem: format!("{}{}", agent.pem(), agent_key.serialize_pem()),
+        alice_identity_pem: client_identity("alice@ops.local", ALICE_SERIAL, &ca, &ca_key),
+        bob_identity_pem: client_identity("bob@ops.local", BOB_SERIAL, &ca, &ca_key),
     }
 }
 
@@ -107,6 +130,8 @@ struct Site {
     dir: TempDir,
     pki: Pki,
     blocklist: PathBuf,
+    /// alice's operator bearer token (wire format).
+    operator_bearer: String,
 }
 
 impl Site {
@@ -124,7 +149,7 @@ impl Site {
         if let Some(contents) = blocklist_contents {
             std::fs::write(&blocklist, contents).unwrap();
         }
-        write_operators(&dir.path().join("operators.yaml"));
+        let operator_bearer = write_operators(&dir.path().join("operators.yaml"));
         let pool = migrations::open_and_migrate(&dir.path().join("locksmith.db"))
             .await
             .unwrap();
@@ -141,6 +166,7 @@ impl Site {
             dir,
             pki,
             blocklist,
+            operator_bearer,
         }
     }
 
@@ -186,26 +212,86 @@ database:
             .build()
             .unwrap()
     }
+
+    /// Agent listener on bearer; admin HTTPS on `auth_mode` with the
+    /// operator CA bundle and `revocation` lines under its `mtls:` block.
+    fn admin_yaml(&self, auth_mode: &str, revocation: &str) -> String {
+        format!(
+            r#"
+listen:
+  host: "127.0.0.1"
+  port: 0
+  admin_socket:
+    path: "{sock}"
+  admin_https:
+    enabled: true
+    host: "127.0.0.1"
+    port: 0
+    cert_path: "{cert}"
+    key_path: "{key}"
+    auth_mode: {auth_mode}
+    mtls:
+      ca_bundle_path: "{ca}"
+{revocation}
+shutdown:
+  drain_window_seconds: 5
+operator_credentials_path: "{ops}"
+database:
+  path: "{db}"
+"#,
+            sock = self.path("admin.sock"),
+            ca = self.path("ca.pem"),
+            cert = self.path("server.crt"),
+            key = self.path("server.key"),
+            ops = self.path("operators.yaml"),
+            db = self.path("locksmith.db"),
+        )
+    }
+
+    fn operator_client(&self, identity_pem: Option<&str>) -> reqwest::Client {
+        let mut builder = reqwest::Client::builder().add_root_certificate(
+            reqwest::Certificate::from_pem(self.pki.ca_pem.as_bytes()).unwrap(),
+        );
+        if let Some(pem) = identity_pem {
+            builder = builder.identity(reqwest::Identity::from_pem(pem.as_bytes()).unwrap());
+        }
+        builder.build().unwrap()
+    }
+
+    fn alice(&self) -> reqwest::Client {
+        self.operator_client(Some(&self.pki.alice_identity_pem))
+    }
+
+    fn bob(&self) -> reqwest::Client {
+        self.operator_client(Some(&self.pki.bob_identity_pem))
+    }
 }
 
-fn write_operators(p: &Path) {
-    let op = token::StructuredToken::generate(token::TokenNamespace::Operator);
-    let hash =
-        argon2_helper::hash(&secrecy::SecretString::from(op.secret.expose().to_string())).unwrap();
-    std::fs::write(
-        p,
-        format!(
-            "operators:\n  - name: alice\n    public_id: \"{}\"\n    token_hash: \"{hash}\"\n",
+/// alice and bob, each bound to an operator certificate CN; returns
+/// alice's bearer token.
+fn write_operators(p: &Path) -> String {
+    let mut yaml = String::from("operators:\n");
+    let mut alice_bearer = None;
+    for (name, cn) in [("alice", "alice@ops.local"), ("bob", "bob@ops.local")] {
+        let op = token::StructuredToken::generate(token::TokenNamespace::Operator);
+        let hash =
+            argon2_helper::hash(&secrecy::SecretString::from(op.secret.expose().to_string()))
+                .unwrap();
+        yaml.push_str(&format!(
+            "  - name: {name}\n    public_id: \"{}\"\n    token_hash: \"{hash}\"\n    cert_identity: \"{cn}\"\n",
             op.public_id.as_str()
-        ),
-    )
-    .unwrap();
+        ));
+        alice_bearer.get_or_insert_with(|| op.wire_format());
+    }
+    std::fs::write(p, yaml).unwrap();
+    alice_bearer.unwrap()
 }
 
 struct Running {
     coord: agent_locksmith::shutdown::ShutdownCoordinator,
     handle: tokio::task::JoinHandle<Result<(), daemon::DaemonError>>,
     port: u16,
+    admin_https_port: Option<u16>,
 }
 
 impl Running {
@@ -217,6 +303,7 @@ impl Running {
         Self {
             coord: started.coord,
             port: started.addrs.agent.port(),
+            admin_https_port: started.addrs.admin_https.map(|a| a.port()),
             handle: started.handle,
         }
     }
@@ -229,6 +316,25 @@ impl Running {
             .expect("request reaches the agent listener")
             .status()
             .as_u16()
+    }
+
+    /// `GET /admin/operator/agents` over admin HTTPS: the status and the
+    /// error envelope's `error` code (None on success).
+    async fn operator_agents(
+        &self,
+        client: &reqwest::Client,
+        bearer: Option<&str>,
+    ) -> (u16, Option<String>) {
+        let port = self.admin_https_port.expect("admin HTTPS bound");
+        let mut req = client.get(format!("https://127.0.0.1:{port}/admin/operator/agents"));
+        if let Some(token) = bearer {
+            req = req.bearer_auth(token);
+        }
+        let resp = req.send().await.expect("request reaches admin HTTPS");
+        let status = resp.status().as_u16();
+        let body: serde_json::Value = resp.json().await.unwrap_or_default();
+        let code = body["error"]["code"].as_str().map(str::to_string);
+        (status, code)
     }
 
     async fn stop(self) {
@@ -415,5 +521,95 @@ async fn mtls_is_refused_until_a_crl_is_in_force() {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    daemon.stop().await;
+}
+
+// ---- admin HTTPS: operator certificates and the blocklist ----
+
+#[tokio::test]
+async fn admin_https_blocklisted_operator_is_refused_and_reload_applies() {
+    let site = Site::new(Some(&format!("# test\n{ALICE_SERIAL_HEX}\n"))).await;
+    let yaml = site.admin_yaml(
+        "mtls",
+        &format!(
+            "      blocklist_path: \"{}\"\n      blocklist_reload_interval_seconds: 1",
+            site.blocklist.display()
+        ),
+    );
+    let daemon = Running::start(&yaml).await;
+    assert_eq!(
+        daemon.operator_agents(&site.alice(), None).await,
+        (401, Some("invalid_credential".into())),
+        "blocklisted from startup"
+    );
+    let bob = site.bob();
+    assert_eq!(
+        daemon.operator_agents(&bob, None).await.0,
+        200,
+        "an unlisted operator certificate from the same CA"
+    );
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_locksmith"))
+        .args(["mtls", "revoke", BOB_SERIAL_HEX, "--blocklist-path"])
+        .arg(&site.blocklist)
+        .args(["--reason", "revocation test"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "locksmith mtls revoke succeeds");
+
+    // Reload interval 1 s, plus 5 s margin.
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let got = daemon.operator_agents(&bob, None).await;
+        if got.0 == 401 {
+            assert_eq!(got.1.as_deref(), Some("invalid_credential"));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "revoked operator still authenticated (status {})",
+            got.0
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn admin_https_both_mode_refuses_a_blocklisted_certificate_even_with_a_bearer() {
+    let site = Site::new(Some(&format!("{ALICE_SERIAL_HEX}\n"))).await;
+    let yaml = site.admin_yaml(
+        "both",
+        &format!("      blocklist_path: \"{}\"", site.blocklist.display()),
+    );
+    let daemon = Running::start(&yaml).await;
+    let bearer = site.operator_bearer.clone();
+    assert_eq!(
+        daemon.operator_agents(&site.alice(), Some(&bearer)).await,
+        (401, Some("invalid_credential".into())),
+        "a refused certificate is not retried with the bearer token"
+    );
+    assert_eq!(daemon.operator_agents(&site.bob(), None).await.0, 200);
+    assert_eq!(
+        daemon
+            .operator_agents(&site.operator_client(None), Some(&bearer))
+            .await
+            .0,
+        200,
+        "bearer without a certificate still works under both"
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn admin_https_missing_blocklist_file_is_empty() {
+    let site = Site::new(None).await;
+    assert!(!site.blocklist.exists());
+    let yaml = site.admin_yaml(
+        "mtls",
+        &format!("      blocklist_path: \"{}\"", site.blocklist.display()),
+    );
+    let daemon = Running::start(&yaml).await;
+    assert_eq!(daemon.operator_agents(&site.alice(), None).await.0, 200);
     daemon.stop().await;
 }

@@ -364,6 +364,8 @@ async fn run_owned(
     let auth_mode = shared_config.load().listen.auth_mode;
     // T6.3/T6.4: CRL + emergency blocklist refresher for the agent listener.
     let mut revocation_task: Option<tokio::task::JoinHandle<()>> = None;
+    // The same for operator certificates on admin HTTPS (mtls/both).
+    let mut admin_revocation_task: Option<tokio::task::JoinHandle<()>> = None;
     let mtls_authenticator: Option<Arc<crate::mtls::MtlsAuthenticator>> = match auth_mode {
         crate::config::AuthMode::Bearer => None,
         _ => {
@@ -605,18 +607,43 @@ async fn run_owned(
                                     ))
                                 })?;
                         let ca_pem = std::fs::read_to_string(&mtls_cfg.ca_bundle_path)?;
-                        let validator = std::sync::Arc::new(
-                            crate::mtls::MtlsValidator::new(&ca_pem).map_err(|e| {
+                        let db_path = snapshot
+                            .database
+                            .as_ref()
+                            .map(|d| d.path.clone())
+                            .ok_or_else(|| {
                                 DaemonError::AdminConfig(format!(
-                                    "admin_https.mtls.ca_bundle_path: {e}"
+                                    "admin_https.auth_mode={auth_mode:?} requires `database.path`"
                                 ))
-                            })?,
-                        );
+                            })?;
+                        let upstream_ca = snapshot
+                            .tls
+                            .as_ref()
+                            .and_then(|t| t.upstream_ca_bundle.clone());
+                        // T6.3/T6.4 for operator certificates: the admin
+                        // listener's own blocklist and CRL, trusted against
+                        // the operator CA bundle.
+                        let (validator, revocation) = build_mtls_validator(
+                            &mtls_cfg.ca_bundle_path,
+                            "admin_https.mtls.ca_bundle_path",
+                            &mtls_cfg.revocation_sources(),
+                            &db_path,
+                            "admin-mtls-crl-cache.pem",
+                            upstream_ca,
+                        )
+                        .await?;
+                        let validator = std::sync::Arc::new(validator);
                         let mut https_state = https_state_base;
                         https_state.operator_mtls = Some(crate::admin::uds::OperatorMtlsContext {
                             auth_mode,
                             validator,
                         });
+                        // Spawned after this branch's fallible steps, as for
+                        // the agent listener.
+                        if revocation.is_configured() {
+                            admin_revocation_task =
+                                Some(tokio::spawn(revocation.run(coord.shutdown_signal())));
+                        }
                         Some(Box::pin(async move {
                             let result = crate::admin::https::serve_mtls(
                                 https_listener,
@@ -743,6 +770,9 @@ async fn run_owned(
         if let Some(s) = revocation_task.as_mut() {
             let _ = s.await;
         }
+        if let Some(s) = admin_revocation_task.as_mut() {
+            let _ = s.await;
+        }
         listener_res
     };
 
@@ -786,6 +816,7 @@ async fn run_owned(
                 broker_probe_task.as_mut(),
                 write_probe_task.as_mut(),
                 revocation_task.as_mut(),
+                admin_revocation_task.as_mut(),
                 refresh_task.as_mut(),
             ]
             .into_iter()

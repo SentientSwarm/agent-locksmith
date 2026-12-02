@@ -1,4 +1,5 @@
-//! T6.3/T6.4 — revocation sources for the running agent listener.
+//! T6.3/T6.4 — revocation sources for the running mTLS listeners (the
+//! agent listener and admin HTTPS).
 //!
 //! Builds the CRL store and the local emergency blocklist a listener
 //! names (`RevocationSources`), attaches them to its validator, and keeps
@@ -21,7 +22,7 @@
 //! modification time or length changes.
 
 use super::{Blocklist, CrlStore, MtlsValidator, blocklist::write_atomic, crl};
-use crate::config::MtlsConfig;
+use crate::config::{AdminHttpsMtlsConfig, MtlsConfig};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -47,6 +48,20 @@ impl MtlsConfig {
     pub fn revocation_sources(&self) -> RevocationSources<'_> {
         RevocationSources {
             listener: "agent",
+            crl_url: self.crl_url.as_deref(),
+            crl_refresh_interval_seconds: self.crl_refresh_interval_seconds,
+            blocklist_path: self.blocklist_path.as_deref(),
+            blocklist_reload_interval_seconds: self.blocklist_reload_interval_seconds,
+        }
+    }
+}
+
+impl AdminHttpsMtlsConfig {
+    /// The admin HTTPS listener's revocation settings for operator
+    /// certificates.
+    pub fn revocation_sources(&self) -> RevocationSources<'_> {
+        RevocationSources {
+            listener: "admin_https",
             crl_url: self.crl_url.as_deref(),
             crl_refresh_interval_seconds: self.crl_refresh_interval_seconds,
             blocklist_path: self.blocklist_path.as_deref(),
