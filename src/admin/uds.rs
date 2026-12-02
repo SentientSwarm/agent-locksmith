@@ -1132,15 +1132,25 @@ async fn op_set_agent_credential(
         Ok(()) => {
             // An `op_*` override must resolve without a restart (T2.2).
             state.resync_op_references().await;
-            (
-                StatusCode::OK,
-                Json(json!({
-                    "agent_public_id": agent.public_id,
-                    "registration": registration,
-                    "auth_spec": body.auth_spec,
-                })),
-            )
-                .into_response()
+            let mut resp = json!({
+                "agent_public_id": agent.public_id,
+                "registration": registration,
+                "auth_spec": body.auth_spec,
+            });
+            // The selection is stored either way; say whether `op` could
+            // resolve the reference, so a mistyped one isn't silent. The
+            // answer names no value.
+            if let (Some(reference), Some(resolver)) =
+                (body.auth_spec.op_reference(), state.op_resolver.as_ref())
+            {
+                resp["op_status"] = if resolver.get(reference).is_some() {
+                    "resolved"
+                } else {
+                    "degraded"
+                }
+                .into();
+            }
+            (StatusCode::OK, Json(resp)).into_response()
         }
         Err(e) => admin_err_response(e.into()),
     }

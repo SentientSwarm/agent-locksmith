@@ -20,6 +20,8 @@ pub struct Fixture {
     pub operator: String,
     pub daemon: Option<process::Guard>,
     pub http: reqwest::Client,
+    /// Extra environment for the daemon (e.g. a PATH holding a fake `op`).
+    pub daemon_env: Vec<(String, std::ffi::OsString)>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -49,6 +51,7 @@ impl Fixture {
             operator,
             daemon: None,
             http,
+            daemon_env: Vec::new(),
         };
         f.config();
         f
@@ -93,6 +96,9 @@ impl Fixture {
         }
         if let Some(key) = oauth {
             c.env("LOCKSMITH_OAUTH_SEALING_KEY", key);
+        }
+        for (k, v) in &self.daemon_env {
+            c.env(k, v);
         }
         c.env(
             "RUST_LOG",
