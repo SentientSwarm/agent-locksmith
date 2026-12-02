@@ -6,8 +6,10 @@
 //! while the daemon runs) or in the configured CRL is refused, as
 //! `docs/operator/runbooks/mtls-revocation.md` promises.
 //!
-//! `listen.admin_https.mtls.blocklist_path` does the same for operator
-//! certificates on admin HTTPS under `auth_mode: mtls` and `both`.
+//! `listen.admin_https.mtls.blocklist_path` and `listen.admin_https.mtls.crl_url`
+//! do the same for operator certificates on admin HTTPS under `auth_mode:
+//! mtls` and `both`, with the CRL trusted against the operator CA bundle and
+//! its last good copy kept in `admin-mtls-crl-cache.pem`.
 
 use agent_locksmith::config::parse_config_str;
 use agent_locksmith::repo::AgentRepository;
@@ -37,6 +39,8 @@ struct Pki {
     crl_pem: String,
     /// Signed by the same CA, revoking nothing.
     empty_crl_pem: String,
+    /// Signed by the same CA, revoking alice's operator certificate.
+    operator_crl_pem: String,
     server_cert_pem: String,
     server_key_pem: String,
     agent_identity_pem: String,
@@ -114,10 +118,27 @@ fn mint_pki() -> Pki {
     .signed_by(&ca, &ca_key)
     .unwrap();
 
+    let operator_crl = CertificateRevocationListParams {
+        this_update: datetime!(2026-01-01 0:00 UTC),
+        next_update: datetime!(2036-01-01 0:00 UTC),
+        crl_number: SerialNumber::from(1u64),
+        issuing_distribution_point: None,
+        revoked_certs: vec![RevokedCertParams {
+            serial_number: SerialNumber::from(ALICE_SERIAL),
+            revocation_time: datetime!(2026-01-01 0:00 UTC),
+            reason_code: Some(RevocationReason::KeyCompromise),
+            invalidity_date: None,
+        }],
+        key_identifier_method: KeyIdMethod::Sha256,
+    }
+    .signed_by(&ca, &ca_key)
+    .unwrap();
+
     Pki {
         ca_pem: ca.pem(),
         crl_pem: crl.pem().unwrap(),
         empty_crl_pem: empty_crl.pem().unwrap(),
+        operator_crl_pem: operator_crl.pem().unwrap(),
         server_cert_pem: server.pem(),
         server_key_pem: server_key.serialize_pem(),
         agent_identity_pem: format!("{}{}", agent.pem(), agent_key.serialize_pem()),
@@ -612,4 +633,201 @@ async fn admin_https_missing_blocklist_file_is_empty() {
     let daemon = Running::start(&yaml).await;
     assert_eq!(daemon.operator_agents(&site.alice(), None).await.0, 200);
     daemon.stop().await;
+}
+
+// ---- admin HTTPS: operator certificates and the CRL ----
+
+/// A CRL distribution point that serves `body` on every fetch.
+async fn crl_server_serving(body: &str) -> MockServer {
+    let crl = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body.to_string()))
+        .mount(&crl)
+        .await;
+    crl
+}
+
+fn crl_lines(crl: &MockServer, refresh_seconds: Option<u64>) -> String {
+    let mut lines = format!("      crl_url: \"{}/ca.crl\"", crl.uri());
+    if let Some(s) = refresh_seconds {
+        lines.push_str(&format!("\n      crl_refresh_interval_seconds: {s}"));
+    }
+    lines
+}
+
+#[tokio::test]
+async fn admin_https_crl_revoked_operator_is_refused() {
+    let site = Site::new(None).await;
+    let crl = crl_server_serving(&site.pki.operator_crl_pem).await;
+    let yaml = site.admin_yaml("mtls", &crl_lines(&crl, None));
+    let daemon = Running::start(&yaml).await;
+    assert_eq!(
+        daemon.operator_agents(&site.alice(), None).await,
+        (401, Some("invalid_credential".into())),
+        "serial on the operator CA's CRL"
+    );
+    assert_eq!(
+        daemon.operator_agents(&site.bob(), None).await.0,
+        200,
+        "an operator certificate the CRL does not list"
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn admin_https_both_mode_refuses_a_crl_revoked_certificate_even_with_a_bearer() {
+    let site = Site::new(None).await;
+    let crl = crl_server_serving(&site.pki.operator_crl_pem).await;
+    let yaml = site.admin_yaml("both", &crl_lines(&crl, None));
+    let daemon = Running::start(&yaml).await;
+    let bearer = site.operator_bearer.clone();
+    assert_eq!(
+        daemon.operator_agents(&site.alice(), Some(&bearer)).await,
+        (401, Some("invalid_credential".into())),
+        "a CRL-revoked certificate is not retried with the bearer token"
+    );
+    assert_eq!(daemon.operator_agents(&site.bob(), None).await.0, 200);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn admin_https_crl_from_an_untrusted_signer_is_not_applied() {
+    // A trusted CRL is in force; later fetches return a CRL from another
+    // CA that lists alice's serial. It must not change the decision.
+    let site = Site::new(None).await;
+    let impostor = mint_pki(); // same operator serials, different CA
+    let crl = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(site.pki.empty_crl_pem.clone()))
+        .up_to_n_times(1)
+        .mount(&crl)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(impostor.operator_crl_pem))
+        .mount(&crl)
+        .await;
+    let yaml = site.admin_yaml("mtls", &crl_lines(&crl, Some(1)));
+    let daemon = Running::start(&yaml).await;
+    let alice = site.alice();
+    assert_eq!(
+        daemon.operator_agents(&alice, None).await.0,
+        200,
+        "positive control"
+    );
+    // Let at least two refreshes fetch the impostor CRL.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while crl.received_requests().await.unwrap().len() < 3 {
+        assert!(Instant::now() < deadline, "CRL refresh did not run");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        daemon.operator_agents(&alice, None).await.0,
+        200,
+        "a CRL not signed by the operator CA must not change revocation state"
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn admin_https_operator_certificates_are_refused_until_a_crl_is_in_force() {
+    // First start with the CA down and no cache: no CRL has ever been
+    // applied, so every operator certificate is refused. The bearer token
+    // still works under `both`.
+    let site = Site::new(None).await;
+    let crl = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&crl)
+        .await;
+    let yaml = site.admin_yaml("both", &crl_lines(&crl, Some(1)));
+    let daemon = Running::start(&yaml).await;
+    let (alice, bob) = (site.alice(), site.bob());
+    for (who, client) in [("alice", &alice), ("bob", &bob)] {
+        assert_eq!(
+            daemon.operator_agents(client, None).await,
+            (401, Some("invalid_credential".into())),
+            "{who}: no CRL in force, so revocation status is unknown"
+        );
+    }
+    let bearer = site.operator_bearer.clone();
+    assert_eq!(
+        daemon
+            .operator_agents(&site.operator_client(None), Some(&bearer))
+            .await
+            .0,
+        200,
+        "bearer without a certificate is unaffected"
+    );
+
+    // Once the CA answers, the retry applies the CRL and the same
+    // clients authenticate (bob) or stay refused (alice, revoked).
+    crl.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(site.pki.operator_crl_pem.clone()))
+        .mount(&crl)
+        .await;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let status = daemon.operator_agents(&bob, None).await.0;
+        if status == 200 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "still refused after the CRL became available (status {status})"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(daemon.operator_agents(&alice, None).await.0, 401);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn admin_https_last_good_crl_survives_a_restart_while_the_ca_is_down() {
+    let site = Site::new(None).await;
+    let crl = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(site.pki.operator_crl_pem.clone()))
+        .up_to_n_times(1)
+        .mount(&crl)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ca.crl"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&crl)
+        .await;
+    let yaml = site.admin_yaml("mtls", &crl_lines(&crl, None));
+    let daemon = Running::start(&yaml).await;
+    assert_eq!(daemon.operator_agents(&site.alice(), None).await.0, 401);
+    // The CRL is applied before the cache is written, so wait for it.
+    let cache = site.dir.path().join("admin-mtls-crl-cache.pem");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !cache.exists() {
+        assert!(Instant::now() < deadline, "last good CRL not cached");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    daemon.stop().await;
+    assert!(
+        !site.dir.path().join("mtls-crl-cache.pem").exists(),
+        "admin HTTPS keeps its own cache, apart from the agent listener's"
+    );
+
+    let restarted = Running::start(&yaml).await;
+    assert_eq!(
+        restarted.operator_agents(&site.alice(), None).await,
+        (401, Some("invalid_credential".into())),
+        "the cached CRL stays in force when the CA is unreachable"
+    );
+    assert_eq!(
+        restarted.operator_agents(&site.bob(), None).await.0,
+        200,
+        "the cached CRL is in force, so unrevoked certificates authenticate"
+    );
+    restarted.stop().await;
 }

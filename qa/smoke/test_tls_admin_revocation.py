@@ -3,13 +3,15 @@
 Docs: docs/reference/config.md#listenadmin_https (blocklist_path and crl_url under
 listen.admin_https.mtls mirror listen.mtls) and
 docs/operator/runbooks/mtls-revocation.md#1-emergency-revoke-immediately (the revoke
-procedure). The cases run in order against one daemon whose admin HTTPS listener
-runs in mtls mode with an emergency blocklist.
+procedure). The blocklist cases run in order against one daemon whose admin HTTPS
+listener runs in mtls mode with an emergency blocklist; the CRL cases run in order
+against a second daemon whose admin HTTPS listener fetches its CRL from fakes.tls_crl.
 """
 
 import pytest
 
 from fakes.pki import CA
+from fakes.tls_crl import CrlServer
 from fakes.tls_pki import client_context, https, serial_hex, server_files, wait_for
 from harness.target import free_port
 
@@ -123,3 +125,106 @@ def test_blocklist_removal_restores_operator_access(adm):
     assert wait_for(lambda: ok(adm, "a"), RELOAD_S + 5), (
         "operator access not restored after blocklist removal"
     )
+
+
+# ---- CRL (listen.admin_https.mtls.crl_url) ----
+
+
+@pytest.fixture(scope="module")
+def admin_crl():
+    server = CrlServer()
+    yield server
+    server.close()
+
+
+@pytest.fixture(scope="module")
+def admc(target_factory, admin_crl):
+    ca = CA.create("qa-tls-admin-crl-ca")
+    port = free_port()
+    files = {}
+
+    def overlay(work):
+        files.update(server_files(work, ca, ca.server(), "admin-crl"))
+        ops = work / "operators.yaml"
+        ops.write_text(ops.read_text().rstrip("\n") + f'\n    cert_identity: "{OPERATOR_ID}"\n')
+        return {
+            "listen": {
+                "admin_https": {
+                    "enabled": True,
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "auth_mode": "mtls",
+                    "cert_path": files["cert"],
+                    "key_path": files["key"],
+                    "mtls": {
+                        "ca_bundle_path": files["ca"],
+                        "crl_url": admin_crl.url,
+                        "crl_refresh_interval_seconds": RELOAD_S,
+                    },
+                }
+            }
+        }
+
+    target = target_factory(config=overlay, label="tls-admin-crl")
+    return {
+        "t": target,
+        "ca": ca,
+        "port": port,
+        "files": files,
+        "a": ca.client(OPERATOR_ID),
+        "b": ca.client(OPERATOR_ID),
+    }
+
+
+@case(
+    "SMK-TLS-055",
+    area="TLS",
+    kind="refusal",
+    covers=[REVOCATION, LIST],
+    codes=["invalid_credential"],
+)
+def test_no_crl_in_force_refuses_operator_certificates(admc, admin_crl):
+    """docs/operator/runbooks/mtls-revocation.md#2-standard-crl-revocation, applied to
+    listen.admin_https.mtls.crl_url: with neither a fetched nor a cached CRL, revocation
+    cannot be checked, so every operator certificate gets 401 invalid_credential."""
+    assert admin_crl.fetches >= 1, "the daemon never fetched crl_url before serving"
+    for key in ("a", "b"):
+        response = call(admc, key)
+        assert response.status == 401
+        assert response.code == "invalid_credential"
+
+
+@case("SMK-TLS-056", area="TLS", kind="positive", covers=[REVOCATION, LIST])
+def test_trusted_crl_restores_operator_access(admc, admin_crl):
+    """docs/operator/runbooks/mtls-revocation.md#2-standard-crl-revocation ("until a CRL is
+    applied"): a CRL signed by the operator CA is applied on the next refresh, operator
+    certificates authenticate, and the last good CRL is kept in admin-mtls-crl-cache.pem
+    beside the database."""
+    admin_crl.serve(admc["ca"].crl())
+    assert wait_for(lambda: ok(admc, "a"), 10), (
+        "operator certificate still refused after a valid CRL was served"
+    )
+    cache = admc["t"].work / "admin-mtls-crl-cache.pem"
+    assert wait_for(cache.exists, 5), "last good CRL not written to the cache"
+
+
+@case(
+    "SMK-TLS-057",
+    area="TLS",
+    kind="refusal",
+    covers=[REVOCATION, LIST],
+    codes=["invalid_credential"],
+)
+def test_crl_revoked_operator_certificate_is_refused(admc, admin_crl):
+    """docs/operator/runbooks/mtls-revocation.md#2-standard-crl-revocation, applied to
+    listen.admin_https.mtls.crl_url: a serial on the operator CA's CRL is refused within
+    the refresh interval with 401 invalid_credential; another certificate from the same CA
+    keeps working."""
+    admin_crl.serve(admc["ca"].crl(revoked=(admc["b"].serial,)))
+    assert wait_for(lambda: not ok(admc, "b"), RELOAD_S + 5), (
+        "CRL-revoked operator certificate still authenticates"
+    )
+    response = call(admc, "b")
+    assert response.status == 401
+    assert response.code == "invalid_credential"
+    assert ok(admc, "a"), "an unrevoked operator certificate was refused"

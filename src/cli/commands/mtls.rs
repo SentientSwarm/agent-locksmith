@@ -41,8 +41,9 @@ pub enum MtlsCmd {
     },
     /// Placeholder: does not contact the daemon or report CRL state.
     /// Read CRL state from the daemon log (`CRL applied`, `CRL refresh
-    /// failed`, `CRL refused`) and from `mtls-crl-cache.pem` beside the
-    /// database file.
+    /// failed`, `CRL refused`) and from the last good CRL beside the
+    /// database file: `mtls-crl-cache.pem` for the agent listener,
+    /// `admin-mtls-crl-cache.pem` for admin HTTPS.
     CrlStatus,
 }
 
@@ -96,7 +97,8 @@ pub async fn run(format: Format, cmd: MtlsCmd) -> Result<(), CliError> {
             eprintln!(
                 "crl-status: not implemented. Read CRL state from the daemon log \
                  (`CRL applied`, `CRL refresh failed`, `CRL refused`) and from \
-                 mtls-crl-cache.pem beside the database file."
+                 the last good CRL beside the database file: mtls-crl-cache.pem \
+                 for the agent listener, admin-mtls-crl-cache.pem for admin HTTPS."
             );
             Ok(())
         }
