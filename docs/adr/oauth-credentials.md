@@ -130,7 +130,7 @@ this profile when its upstream path contains `/backend-api/codex`
 - The agent's name reaches the provider as `originator`, so it can appear in the provider's
   dashboards.
 - The account header is Locksmith's alone on Codex routes. An agent can't name an account,
-  because Locksmith drops its own `ChatGPT-Account-ID`, as it does for `OpenAI-Beta`.
+  because Locksmith drops the agent's `ChatGPT-Account-ID`, as it does for `OpenAI-Beta`.
 - Device login covers only OpenAI's dialect. Every other provider's refresh token is obtained
   outside Locksmith and passed to `locksmith oauth bootstrap`.
 
