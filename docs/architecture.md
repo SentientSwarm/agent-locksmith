@@ -917,6 +917,7 @@ number and named ADRs by name.
 | [ADR-0006](adr/0006-route-request-policy.md) | Restrict a route's requests with a route-level request policy | Accepted |
 | [ADR-0007](adr/0007-agent-guidance-and-service-skills.md) | Vend agent guidance from skills/ and name each route's service | Accepted |
 | [ADR-0008](adr/0008-dependency-license-policy.md) | Allow permissive dependency licenses only, and ship third-party notices with every release | Accepted |
+| [ADR-admin-https-certificate-revocation](adr/admin-https-certificate-revocation.md) | Check operator certificates on admin HTTPS against their own blocklist and CRL | Accepted |
 | [ADR-credential-custody-backends](adr/credential-custody-backends.md) | Let each credential choose its custody, and refuse when it can't be resolved | Accepted |
 | [ADR-kind-taxonomy](adr/kind-taxonomy.md) | Give every route one of three kinds, tool, model or infra | Accepted |
 | [ADR-oauth-credentials](adr/oauth-credentials.md) | Hold OAuth sessions sealed in Locksmith, and refresh them there | Accepted |
