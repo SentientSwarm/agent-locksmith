@@ -411,6 +411,18 @@ pub struct AdminHttpsMtlsConfig {
     /// PEM CA bundle for operator client certs. Mirrors the agent-side
     /// `listen.mtls.ca_bundle_path` shape.
     pub ca_bundle_path: PathBuf,
+    /// Optional CRL URL for operator certificates. Mirrors
+    /// `listen.mtls.crl_url`.
+    #[serde(default)]
+    pub crl_url: Option<String>,
+    #[serde(default = "default_crl_refresh_interval_seconds")]
+    pub crl_refresh_interval_seconds: u64,
+    /// Optional emergency blocklist file for operator certificates: one
+    /// hex serial per line. Mirrors `listen.mtls.blocklist_path`.
+    #[serde(default)]
+    pub blocklist_path: Option<PathBuf>,
+    #[serde(default = "default_blocklist_reload_interval_seconds")]
+    pub blocklist_reload_interval_seconds: u64,
 }
 
 fn default_admin_https_host() -> String {

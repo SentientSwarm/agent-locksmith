@@ -38,6 +38,10 @@ listen:
     auth_mode: bearer
     mtls:
       ca_bundle_path: "/etc/locksmith/tls/operator-ca.pem"
+      crl_url: "https://ca.example.com/operator-crl.der"
+      crl_refresh_interval_seconds: 3600
+      blocklist_path: "/etc/locksmith/tls/operator-blocklist.txt"
+      blocklist_reload_interval_seconds: 30
   mtls:
     ca_bundle_path: "/etc/locksmith/tls/agent-ca.pem"
     server_cert_path: "/etc/locksmith/tls/agent.crt"
@@ -167,6 +171,10 @@ Serves the same admin API as the socket, for remote operators.
 | `cert_path`, `key_path` | required | Server certificate chain and PKCS#8 key, loaded at startup. |
 | `auth_mode` | `bearer` | How operators authenticate: `bearer`, `mtls` or `both`. |
 | `mtls.ca_bundle_path` | required for `mtls`/`both` | CA bundle for operator client certificates. |
+| `mtls.crl_url` | none | A CRL to fetch in the background. Mirrors `listen.mtls.crl_url` for operator certificates. |
+| `mtls.crl_refresh_interval_seconds` | `3600` | How often to refetch the CRL. Mirrors `listen.mtls` for operator certificates. |
+| `mtls.blocklist_path` | none | Emergency blocklist, one hex certificate serial per line. Mirrors `listen.mtls` for operator certificates. |
+| `mtls.blocklist_reload_interval_seconds` | `30` | How often to re-read the blocklist. Mirrors `listen.mtls` for operator certificates. |
 
 See the [remote management runbook](../operator/runbooks/remote-management.md).
 
