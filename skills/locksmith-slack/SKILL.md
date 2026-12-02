@@ -3,7 +3,7 @@ name: locksmith-slack
 description: Call Slack's Web API and download Slack files through Locksmith routes. Locksmith holds the Slack token and enforces your method policy, so the agent sends only its Locksmith bearer. Use when Locksmith's /tools lists a route with service slack.
 license: MIT
 metadata:
-  version: "3.0.1"
+  version: "3.0.2"
 ---
 
 # Slack through Locksmith

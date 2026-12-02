@@ -49,7 +49,7 @@ name: locksmith
 description: Use Locksmith, a credential proxy, to call HTTP connections and ...
 license: MIT
 metadata:
-  version: "3.0.1"
+  version: "3.0.2"
 ---
 ```
 

@@ -3,7 +3,7 @@ name: locksmith-linear
 description: Query and change Linear through a Locksmith route with Linear's GraphQL API. Locksmith holds the Linear API key, so the agent sends only its Locksmith bearer. Use when Locksmith's /tools lists a route with service linear.
 license: MIT
 metadata:
-  version: "3.0.1"
+  version: "3.0.2"
 ---
 
 # Linear through Locksmith

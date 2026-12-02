@@ -3,7 +3,7 @@ name: locksmith-github
 description: Call GitHub's REST and GraphQL APIs and use git over HTTPS through a Locksmith route. Locksmith holds the GitHub token and enforces the route's request policy, so the agent sends only its Locksmith bearer. Use when Locksmith's /tools lists a route with service github.
 license: MIT
 metadata:
-  version: "3.0.1"
+  version: "3.0.2"
 ---
 
 # GitHub through Locksmith

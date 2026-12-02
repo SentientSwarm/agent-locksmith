@@ -61,8 +61,8 @@ jobs:
           assert rmcp[0]["source"] is None
           assert pathlib.Path(rmcp[0]["manifest_path"]).resolve() == root / "crates/mcp-transport/vendor/rmcp/Cargo.toml"
           package = [p for p in packages if p["name"] == "agent-locksmith"]
-          assert len(package) == 1 and package[0]["version"] == "3.0.1"
-          print("root rmcp resolves to the qualified local ownership patch; root package remains 3.0.1")
+          assert len(package) == 1 and package[0]["version"] == "3.0.2"
+          print("root rmcp resolves to the qualified local ownership patch; root package remains 3.0.2")
           PY
       - name: Install pinned cargo-deny
         run: |

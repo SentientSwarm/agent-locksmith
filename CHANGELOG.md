@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.0.2
+
+3.0.2 makes admin HTTPS check operator certificates for revocation, tightens the expired-agent response, and stops Codex routes passing on an agent's account header.
+
+### Security
+
+- Admin HTTPS checks operator certificates against a blocklist and a CRL (AGENT-496). The agent
+  listener has done this since 3.0.0. `listen.admin_https.mtls` now accepts `blocklist_path`,
+  `blocklist_reload_interval_seconds`, `crl_url` and `crl_refresh_interval_seconds`. The CRL's last
+  good copy is kept in `admin-mtls-crl-cache.pem` beside the database. A refused certificate gets
+  an `operator_auth_failure` audit row with a `details.reason`, such as `crl_unavailable`.
+  With `crl_url` set, admin HTTPS refuses every operator certificate until a CRL applies.
+- An expired agent gets `expired` only when it presents its right secret (AGENT-497). With a
+  wrong secret it gets 401 `invalid_credential`, as an unknown agent does.
+- Codex routes send upstream only the selected session's `ChatGPT-Account-ID` (AGENT-500). A
+  `ChatGPT-Account-ID` header the agent sends is dropped.
+
+### Upgrading
+
+There is no migration. To revoke operator certificates on admin HTTPS, set the new
+`listen.admin_https.mtls` keys and restart. Without them admin HTTPS checks no revocation, as before.
+
 ## 3.0.1
 
 3.0.1 adds a dependency license policy, ships the licenses of the third-party code in the programs, and updates dependencies with security fixes.
