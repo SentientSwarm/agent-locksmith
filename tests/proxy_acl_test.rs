@@ -615,6 +615,68 @@ async fn ts11_expired_agent_rejected() {
     );
 }
 
+// An expired agent presenting a wrong secret gets the same 401
+// invalid_credential as any wrong secret (reason=secret_mismatch); only the
+// right secret (ts11) learns `expired`.
+#[tokio::test]
+async fn ts11b_expired_agent_with_wrong_secret_gets_invalid_credential() {
+    let mock = MockServer::start().await;
+    mount_things(&mock).await;
+    let fx = fixture().await;
+    let past_unix_secs = 1_000_000_000_i64;
+    let (pid, _secret) = fx
+        .agents
+        .create(
+            "agent-expired-wrong",
+            None,
+            None,
+            None,
+            None,
+            Some(past_unix_secs),
+        )
+        .await
+        .unwrap();
+    let bearer: Arc<dyn AgentAuthenticator> = Arc::new(
+        BearerAuthenticator::with_audit(fx.agents.clone(), Some(fx.audit.clone())).unwrap(),
+    );
+    let server = build_test_server(
+        &yaml_for(&mock.uri()),
+        fx.audit.clone(),
+        bearer,
+        fx.bindings.clone(),
+    );
+    let bogus_secret = agent_locksmith::token::StructuredToken::generate(
+        agent_locksmith::token::TokenNamespace::Agent,
+    );
+    let resp = server
+        .get("/api/things/v1/things/42")
+        .add_header(
+            "Authorization",
+            format!("Bearer lk_{pid}.{}", bogus_secret.secret.expose()),
+        )
+        .await;
+    assert_unauthorized_envelope(&resp, "invalid_credential");
+
+    let rows = auth_failure_rows(&fx.audit).await;
+    let reasons: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| {
+            r.details
+                .as_ref()
+                .and_then(|d| d.get("reason"))
+                .and_then(|r| r.as_str())
+        })
+        .collect();
+    assert!(
+        reasons.contains(&"secret_mismatch"),
+        "expected reason=secret_mismatch; got {rows:?}"
+    );
+    assert!(
+        !reasons.contains(&"expired"),
+        "a wrong secret must not produce reason=expired; got {rows:?}"
+    );
+}
+
 // TS-12 (M0 shared-bearer regression) was retired in 3.0.0: legacy mode
 // was removed (AGENT-297, AGENT-318). See tests/auth_test.rs.
 

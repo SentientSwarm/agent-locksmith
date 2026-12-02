@@ -767,6 +767,7 @@ routes:
     route: /api/{tool_name}/{*path}
   refusals:
   - invalid_credential
+  - expired
   - tool_not_allowed
   - method_not_allowed
   - request_not_allowed

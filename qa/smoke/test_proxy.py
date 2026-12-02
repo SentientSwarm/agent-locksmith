@@ -1,8 +1,13 @@
 """One proxied HTTP call with its refusals (docs/development/getting-started.md)."""
+import time
+
 import pytest
+
+from fakes.oau_admin import admin
 
 case = pytest.mark.case
 API = "agent.ANY./api/{tool_name}/{*path}"
+AGENT_PATCH = "admin.PATCH./admin/operator/agents/{public_id}"
 
 
 @pytest.fixture(scope="module")
@@ -78,4 +83,24 @@ def test_revoked_agent_is_401(t1, caller):
     response = t1.http("GET", "/api/accounts/check", token=caller["token"])
     assert response.status == 401
     assert response.code == "invalid_credential"
+    unchanged(t1, before)
+
+
+@case("SMK-PROXY-007", area="PROXY", kind="refusal", covers=[API, AGENT_PATCH], codes=["invalid_credential", "expired"])
+def test_expired_agent_is_told_so_only_with_its_secret(t1, caller):
+    reg = t1.cli("agent", "register", "--name", "qa-expiring", "--allowlist", "accounts")
+    assert reg.code == 0, reg.err
+    agent = {"id": reg.json["public_id"], "token": reg.json["token"]}
+    assert t1.cli("agent", "set-credential", agent["id"], "accounts", "--auth", "bearer=SMOKE_X").code == 0
+    expire = admin(t1, "PATCH", f"/admin/operator/agents/{agent['id']}", {"expires_at": int(time.time()) - 60})
+    assert expire.status == 204, expire.text
+    wrong = f"lk_{agent['id']}." + "A" * 43  # well formed, so only the secret is wrong
+    before = t1.upstream_counts()
+    refused = t1.http("GET", "/api/accounts/check", token=wrong)
+    assert refused.status == 401
+    assert refused.code == "invalid_credential"
+    unchanged(t1, before)
+    expired = t1.http("GET", "/api/accounts/check", token=agent["token"])
+    assert expired.status == 401
+    assert expired.code == "expired"
     unchanged(t1, before)

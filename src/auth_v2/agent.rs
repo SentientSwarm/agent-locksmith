@@ -155,22 +155,9 @@ impl BearerAuthenticator {
             return Err(AuthError::InvalidCredential);
         };
 
-        // Expiration check (R-F3 expires_at).
-        if let Some(expires_at) = record.expires_at {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            if expires_at < now {
-                // Still verify so the secret-vs-public_id timing leak is
-                // closed for expired-but-correctly-secreted tokens too.
-                let _ = argon2_helper::verify(&record.secret_hash, secret);
-                self.audit_failure(Some(&record.public_id), "expired").await;
-                return Err(AuthError::Expired);
-            }
-        }
-
-        // Constant-time secret verify.
+        // Constant-time secret verify, once, before anything about the
+        // agent's state is revealed: only a caller holding the right
+        // secret learns that the agent has expired.
         match argon2_helper::verify(&record.secret_hash, secret) {
             Ok(true) => {}
             Ok(false) => {
@@ -179,6 +166,18 @@ impl BearerAuthenticator {
                 return Err(AuthError::InvalidCredential);
             }
             Err(e) => return Err(AuthError::Backend(e.to_string())),
+        }
+
+        // Expiration check (R-F3 expires_at), after the secret matched.
+        if let Some(expires_at) = record.expires_at {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if expires_at < now {
+                self.audit_failure(Some(&record.public_id), "expired").await;
+                return Err(AuthError::Expired);
+            }
         }
 
         // Best-effort `last_used_at` update. Ignoring failure — auth
