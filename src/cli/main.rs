@@ -100,6 +100,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: commands::egress::EgressCmd,
     },
+    /// 1Password `op://` references (operator).
+    Op {
+        #[command(subcommand)]
+        cmd: commands::op::OpCmd,
+    },
     /// Per-agent, per-route rate limits (operator).
     RateLimit {
         #[command(subcommand)]
@@ -236,6 +241,7 @@ async fn main() -> ExitCode {
         Cmd::Tool { cmd } => tool::run(&client, cli.format, cmd).await,
         Cmd::Model { cmd } => model::run(&client, cli.format, cmd).await,
         Cmd::Egress { cmd } => commands::egress::run(&client, cli.format, cmd).await,
+        Cmd::Op { cmd } => commands::op::run(&client, cli.format, cmd).await,
         Cmd::RateLimit { cmd } => commands::ratelimit::run(&client, cli.format, cmd).await,
         Cmd::Route { cmd } => commands::route::run(&client, cli.format, cmd).await,
         Cmd::Infra { cmd } => infra::run(&client, cli.format, cmd).await,

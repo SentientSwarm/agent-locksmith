@@ -32,7 +32,8 @@ pub use credential_sealing::{CREDENTIAL_SEALING_KEY_ENV, CredentialSealingKey};
 pub use env::EnvBackend;
 pub use file_sealed::FileSealedBackend;
 pub use op_resolver::{
-    OpCliCommand, OpCommand, OpResolver, catalog_op_references, resync_op_references,
+    OpCliCommand, OpCommand, OpResolver, RefreshError, RefreshOutcome, catalog_op_references,
+    refresh_op_references, resync_op_references,
 };
 pub use vault::VaultBackend;
 
