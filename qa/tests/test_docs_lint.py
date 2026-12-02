@@ -51,6 +51,10 @@ STYLED = [
     "skills/locksmith-slack",
     "skills/locksmith-linear",
     "docs/blog/credentials-agents-can-read.md",
+    "docs/architecture.md",
+    "docs/adr/kind-taxonomy.md",
+    "docs/adr/oauth-credentials.md",
+    "docs/adr/credential-custody-backends.md",
 ]
 GLOSSARY = "docs/reference/glossary.md"
 MAX_STEP_WORDS = 20

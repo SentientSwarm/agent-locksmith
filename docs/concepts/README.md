@@ -1,6 +1,6 @@
 # Concepts
 
-User-level mental models for working with locksmith. They describe the current release; the [CLI reference](../reference/cli-reference.md) and [architecture](architecture.md) pages give the operational detail.
+User-level mental models for working with locksmith. They describe the current release; the [CLI reference](../reference/cli-reference.md) and [architecture](architecture.md) pages, and the full [arc42 architecture document](../architecture.md), give the operational detail.
 
 Pages:
 
@@ -12,7 +12,7 @@ Pages:
 - [`migrating-account-bindings.md`](migrating-account-bindings.md) — offline reviewed migration to finite HTTP grants and explicit accounts
 - [`egress-and-inspection.md`](egress-and-inspection.md) — egress modes (`pipelock` / `external` / none), brokered routes, TLS interception vs per-route CAs, and the prompt-injection classifier gap
 - [Slack through Locksmith](slack-architecture.md) — workspace routes, binding identities and rollout boundaries
-- [`architecture.md`](architecture.md) — daemon composition, request flow and where state lives
+- [`architecture.md`](architecture.md) — user-level view of daemon composition, request flow and where state lives
 - [`threat-model.md`](threat-model.md) — what Locksmith protects against, what it does not, and which controls cover which threats
 
 The [error envelope](../reference/error-envelope.md) is now a reference page.

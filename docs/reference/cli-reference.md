@@ -956,7 +956,8 @@ locksmith oauth status codex
 ## See also
 
 - [getting-started.md](../development/getting-started.md) — first-contact recipe.
-- [architecture.md](../concepts/architecture.md) — what the daemon does on each
+- [architecture.md](../architecture.md) — the full arc42 architecture document.
+- [architecture.md](../concepts/architecture.md) — user-level view: what the daemon does on each
   request.
 - [`agents/`](../agents/) — wiring agents (hermes,
   openclaw) at the wire level.

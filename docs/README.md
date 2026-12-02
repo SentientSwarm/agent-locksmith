@@ -109,7 +109,9 @@ The [agent integration index](agents/README.md) lists every agent page.
   agent-facing HTTP surface.
 - [Error envelope](reference/error-envelope.md): the JSON error shape
   and its codes.
-- [Architecture](concepts/architecture.md): daemon composition, request flow
+- [Architecture (arc42)](architecture.md): the full architecture document, with its
+  decisions and quality scenarios.
+- [Architecture (user-level)](concepts/architecture.md): daemon composition, request flow
   and where state lives.
 - [Glossary](reference/glossary.md): the terms these pages use, and the
   words they avoid.

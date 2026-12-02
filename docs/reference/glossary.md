@@ -10,13 +10,13 @@ A word in backticks is never flagged. Quote an API field, a CLI flag or a
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| route | A named upstream that Locksmith fronts at `/api/<name>`, with its auth, egress and limits. Its kind is `tool`, `model` or `infra`. | connection, registration, tool route |
+| route | A named upstream, with its auth, egress and limits. Locksmith fronts an HTTP `tool` or `model` route at `/api/<name>`, and a native MCP route at `/mcp/<name>`. Its kind is `tool`, `model` or `infra`, and an `infra` route has no agent surface. | connection, registration, tool route |
 | broker route | A route to a destination that holds the provider accounts itself. Locksmith sends one route-level key and names the calling agent. | pool route |
 | upstream | The URL a route forwards requests to. | backend URL, target URL |
-| service | The provider a route reaches: `github`, `slack`, `linear` or `codex`. Set it with `metadata.service`, or Locksmith infers it from the upstream host. | provider type |
+| service | The provider a route reaches: `github`, `slack`, `linear` or `codex`. Set it with `metadata.service`, or Locksmith infers it from the upstream host or, for Codex, from the route's profile. | provider type |
 | agent | A program that calls routes through Locksmith with its own bearer token or client certificate. | client app |
 | operator | The person who installs Locksmith and manages routes, agents, grants and credentials. | administrator, admin user |
-| grant | An operator's permission for one agent to use one route. An agent without a grant gets `403 tool_not_allowed`. | ACL entry, allowlist entry |
+| grant | An operator's permission for one agent to use one route. An agent without a grant gets `403 tool_not_allowed` on `/api`, or `403 connection_not_allowed` on `/mcp`. | ACL entry, allowlist entry |
 | account binding | An agent's selected account on a route: which credential Locksmith injects for that agent. | credential override, per-agent override |
 | request policy | A route's `allow` and `deny` rules over method and path. A request passes only if an allow rule matches and no deny rule does. | path policy, route policy |
 | method policy | An account binding's optional allow and deny list of upstream methods, such as Slack Web API methods. | binding policy |

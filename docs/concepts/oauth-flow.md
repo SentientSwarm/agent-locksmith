@@ -56,7 +56,7 @@ flows have materially different first-time-auth mechanics (PKCE needs
 a redirect_uri and code-verifier exchange; device-code needs a polling
 loop on a user_code), so unifying them under one variant means every
 caller checks the flow type before using fields. Two variants keep the
-type system honest. ADR-0005 D1.
+type system honest. See [ADR-oauth-credentials](../adr/oauth-credentials.md).
 
 Catalog assignment (which provider uses which flow) is in the seed
 catalog at `seed/catalog.yaml`:
@@ -107,7 +107,7 @@ never logs it, and zeroizes it on drop.
 
 If `LOCKSMITH_OAUTH_SEALING_KEY` is not set, the OAuth admin routes
 are not mounted and proxy calls to OAuth registrations return 503
-`oauth_sealing_key_unset`. ADR-0005 D2.
+`oauth_sealing_key_unset`. See [ADR-oauth-credentials](../adr/oauth-credentials.md).
 
 ## Operator workflow: bootstrap
 
@@ -183,12 +183,11 @@ locksmith oauth bootstrap google-gemini-cli --label default --refresh-token-stdi
 locksmith oauth bootstrap qwen-cli --label default --refresh-token-stdin < qwen-rt.txt
 ```
 
-The interactive `locksmith oauth login` (where locksmith itself drives
-the PKCE/device-code flow) is **post-v2** — the cross-host case
-(operator on laptop, daemon on cloud VM) requires either
-SSH-tunnelled UDS access or a richer remote-bootstrap protocol, and
-the substrate to drive PKCE/device-code from inside the daemon. ADR-0005
-D5.
+For these routes, Locksmith drives one sign-in itself: `locksmith oauth device-login`, for
+the ChatGPT-plan Codex device-code dialect only (above). It runs no PKCE
+browser flow for these routes. Every other provider's refresh token comes
+from that provider's own tool and is handed over with `bootstrap`. See
+[ADR-oauth-credentials](../adr/oauth-credentials.md).
 
 ## Operator workflow: status / revoke
 
@@ -215,10 +214,10 @@ locksmith oauth revoke codex --label default  # clears local state; provider-sid
                                   # revoke not yet propagated (v1.1)
 ```
 
-`audit_session_id` is the SHA-256 of `name:created_at`, truncated to
+`audit_session_id` is the SHA-256 of `name:session_label:created_at`, truncated to
 16 hex chars. Stable across access-token refreshes, different per
 bootstrap. Use it to correlate `proxy_request` audit rows with the
-session that produced their token. ADR-0005 D4.
+session that produced their token. See [ADR-oauth-credentials](../adr/oauth-credentials.md).
 
 ## Per-agent OAuth (Phase G — session labels)
 

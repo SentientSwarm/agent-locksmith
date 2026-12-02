@@ -3,6 +3,9 @@
 How agent-locksmith composes at runtime — the user-level mental model
 of what happens when you start the daemon and send it a request.
 
+The full architecture document, in arc42 form, is [`docs/architecture.md`](../architecture.md).
+New design sections go in [`docs/architecture.md`](../architecture.md), not on this page.
+
 The historical 2.x engineering spec, which explains old task tags, is
 [`docs/archive/v2/SPEC.md`](../archive/v2/SPEC.md); it is not current.
 
@@ -136,7 +139,7 @@ a request it cannot record (AGENT-251; see
 [ADR-fail-closed-on-audit-write-health](../adr/fail-closed-on-audit-write-health.md)).
 An `AuditRepository` keeps one shared write-health flag:
 
-- A failed audit insert sets it.
+- A failed audit insert through `record`, the path proxied requests use, sets it.
 - So does a failed write probe: every 2 seconds the daemon rewrites the
   single row of `db_write_probe` (migration 0029). The probe notices a
   failure when no traffic arrives. A probe that takes longer than 5 seconds
@@ -163,22 +166,32 @@ While the flag is set:
   write and the SQLite error when the flag is set, and one `INFO` line
   says so when it clears. Neither carries a credential.
 
-The flag is checked before dispatch, so a request already past the check
-when the database fails can still reach its upstream. Its audit write
-then fails, the flag is set, and every later request is refused. The
-response the upstream already sent is still returned, because withholding
-it would invite the agent to retry an action the upstream has already
-taken.
+The flag is checked before dispatch, and only a failed write probe or
+audit write sets it. A request that passes the check before then can
+still reach its upstream, even one that arrives after the disk fails.
+Its audit row is lost. The window ends when the failure is recorded, not
+when the disk fails, and every later request is refused until the flag
+clears. The response the upstream already sent is still returned,
+because withholding it would invite the agent to retry an action the
+upstream has already taken.
 
-A daemon started while its database takes no writes exits non-zero with
-`database: ... disk I/O error`: SQLite cannot open the database's WAL
-index, so there is nothing to serve from. Under a supervisor that
-restarts it, each attempt logs the same error until the filesystem
-recovers.
+A daemon started while its database takes no writes has two main
+outcomes. If opening or migrating the database fails, it exits non-zero with
+`database: <error>`, for example `disk I/O error` when SQLite cannot open
+the WAL index (extended code 4618). The message carries no path. Under a
+supervisor that restarts it, each attempt logs the same error until the
+filesystem recovers. If the database opens but the first write probe
+fails, the daemon starts with the flag set: `/readyz` is not ready, `/api/*`
+is refused, and the state clears by itself once writes succeed. A write
+that fails in the seed catalog load or the legacy `config.tools` bootstrap
+also exits non-zero, with that step's own error.
 
-Native MCP lifecycle rows (`/mcp/{connection}`) are best-effort
-diagnostics rather than per-request records, so the `/mcp` path does not
-consult the flag.
+The `/mcp/{connection}` path does not consult the flag. A native
+`tools/call` fails closed on its own record instead: it commits an
+`mcp_admitted` audit row before the call goes upstream and refuses if that
+commit fails. That commit does not update the flag. The other native rows,
+lifecycle and terminal diagnostics, are best-effort and are not checked
+against it.
 
 ## Composition root: `daemon::run`
 
@@ -300,7 +313,7 @@ Three auth surfaces, each picks its own mode:
 | Surface | Modes | Notes |
 |---|---|---|
 | Agent listener | `bearer \| mtls \| both` | `listen.auth_mode` |
-| Admin UDS | bearer only | OS peer-uid is the gate |
+| Admin UDS | bearer only | Socket mode `0660`, plus the token |
 | Admin HTTPS (optional) | `bearer \| mtls \| both` | `listen.admin_https.auth_mode` |
 
 You can run agents on bearer + admin HTTPS on mTLS, or vice versa.
@@ -443,15 +456,4 @@ boundary and limits. D-001 remains responsible for the broader Slack model.
 
 ## Architecture decisions
 
-The ADRs under [`docs/adr/`](../adr/) record the decisions the sections
-above rest on, with their context, costs and rejected alternatives.
-
-| ADR | Decision | Status |
-|---|---|---|
-| [ADR-0001](../adr/0001-binding-method-policy.md) | Keep upstream method policy with the binding | Accepted |
-| [ADR-0002](../adr/0002-slack-workspace-ingestion.md) | Check Slack workspace before sealing a token | Accepted |
-| [ADR-0003](../adr/0003-slack-route-and-binding.md) | Slack workspace is the route; identity and method policy are the binding | Accepted (rollout incomplete) |
-| [ADR-0004](../adr/0004-refuse-backend-switch-with-policy.md) | Refuse backend switching while method policies exist | Accepted |
-| [ADR-0005](../adr/0005-slack-unverified-credential-paths.md) | Refuse unverified stored selections and backends on Slack routes | Accepted |
-| [ADR-0006](../adr/0006-route-request-policy.md) | Restrict a route's requests with a route-level request policy | Accepted |
-| [ADR-0007](../adr/0007-agent-guidance-and-service-skills.md) | Vend agent guidance from `skills/` and name each route's service | Accepted |
+The decisions these sections rest on are indexed in [section 9 of the architecture document](../architecture.md#9-architecture-decisions).

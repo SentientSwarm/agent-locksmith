@@ -155,3 +155,20 @@ notices from their tree with the command above. The file is the same for every t
 license file in its package needs a hand-written override. Notices grow with the
 dependency graph: 289 crates and the standard library report, about 1.3 MB, at the
 time of writing.
+
+## Alternatives considered
+
+- **A hand-written check over `cargo metadata`.** Rejected: `cargo-deny` already checks
+  licenses, bans and sources. It is free under MIT or Apache-2.0, runs offline for those
+  checks, and took about a second when measured.
+- **`cargo-about` to generate the notices.** Rejected: its default output, when measured, left
+  out aws-lc-sys's `LICENSE` with its OpenSSL and BoringSSL notices. It also left out other
+  license files that the crate packages carry, such as chrono's `LICENSE.txt` and parking's
+  `LICENSE-THIRD-PARTY`. It replaced rmcp's own LICENSE
+  with the stock Apache text, and printed a placeholder for crates without a license file.
+  Fixing that needs clarifications kept by hand. Copying each crate's files verbatim needs no
+  license matching.
+- **Committing the notices and embedding them in the binaries, behind a `--licenses` flag.**
+  Rejected for now: shipping the file with each release meets the notice requirement.
+  Embedding means committing a large generated file that every lockfile change must
+  refresh, and adding a flag to both binaries.

@@ -25,14 +25,14 @@ def test_front_matter_is_a_draft_for_agent_414():
     assert fm["status"] == "draft"
     assert fm["linear"] == "AGENT-414"
     assert fm["feature"] == "agent-414-onboarding-and-consumption"
-    assert fm["architecture"].endswith("docs/concepts/architecture.md")
+    assert fm["architecture"].endswith("docs/architecture.md")
     assert fm["title"]
 
 
 def test_links_the_design_records():
     text = POST.read_text()
     for target in (
-        "../concepts/architecture.md",
+        "../architecture.md",
         "../adr/0006-route-request-policy.md",
         "../adr/0007-agent-guidance-and-service-skills.md",
         "../services/README.md",
