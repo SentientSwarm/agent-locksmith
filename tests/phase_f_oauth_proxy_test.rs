@@ -699,6 +699,139 @@ async fn g2_proxy_skips_account_id_header_when_profile_is_generic_on_codex_upstr
     assert_eq!(resp.text(), "ok-no-header");
 }
 
+/// AGENT-500 — on a codex-profile route Locksmith owns `ChatGPT-Account-ID`:
+/// an agent-sent value never reaches the upstream, which receives exactly one
+/// header, the session's.
+#[tokio::test]
+async fn g2_proxy_sends_only_the_session_account_id_when_the_agent_sends_one() {
+    let h = setup_codex_shaped().await;
+    let access_token = jwt_with_chatgpt_account_id("acct_session_bound");
+    h.sessions
+        .create(
+            &h.sealing_key,
+            "codex",
+            agent_locksmith::oauth::session::DEFAULT_SESSION_LABEL,
+            "rt",
+            Some(&access_token),
+            Some(unix_now() + 3600),
+            "",
+        )
+        .await
+        .unwrap();
+
+    use wiremock::matchers::header_exists;
+    // An upstream that sees the agent's value answers 500.
+    Mock::given(method("POST"))
+        .and(path("/backend-api/codex/responses"))
+        .and(header("chatgpt-account-id", "acct-agent-chosen"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("agent value reached"))
+        .mount(&h.mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/backend-api/codex/responses"))
+        .and(header("chatgpt-account-id", "acct_session_bound"))
+        .and(header_exists("chatgpt-account-id"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&h.mock)
+        .await;
+
+    let resp = h
+        .server
+        .post("/api/codex/responses")
+        .add_header("authorization", &h.bearer_header)
+        .add_header("chatgpt-account-id", "acct-agent-chosen")
+        .await;
+    resp.assert_status_ok();
+
+    let received = h.mock.received_requests().await.unwrap();
+    let seen: Vec<_> = received
+        .iter()
+        .filter(|r| r.url.path() == "/backend-api/codex/responses")
+        .collect();
+    assert_eq!(seen.len(), 1);
+    let values: Vec<_> = seen[0]
+        .headers
+        .get_all("chatgpt-account-id")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(values, vec!["acct_session_bound".to_string()]);
+}
+
+#[tokio::test]
+async fn g2_proxy_drops_an_agent_account_id_when_the_session_has_none() {
+    let h = setup_codex_shaped().await;
+    h.sessions
+        .create(
+            &h.sealing_key,
+            "codex",
+            agent_locksmith::oauth::session::DEFAULT_SESSION_LABEL,
+            "rt",
+            Some("not-a-jwt-just-a-string"),
+            Some(unix_now() + 3600),
+            "",
+        )
+        .await
+        .unwrap();
+
+    use wiremock::matchers::header_exists;
+    Mock::given(method("POST"))
+        .and(path("/backend-api/codex/responses"))
+        .and(header_exists("chatgpt-account-id"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("should not reach"))
+        .mount(&h.mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/backend-api/codex/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok-no-header"))
+        .mount(&h.mock)
+        .await;
+
+    let resp = h
+        .server
+        .post("/api/codex/responses")
+        .add_header("authorization", &h.bearer_header)
+        .add_header("chatgpt-account-id", "acct-agent-chosen")
+        .await;
+    resp.assert_status_ok();
+    assert_eq!(resp.text(), "ok-no-header");
+}
+
+#[tokio::test]
+async fn g2_proxy_forwards_an_agent_account_id_unchanged_off_codex_routes() {
+    // Off a codex route the header means nothing to Locksmith, so it is
+    // forwarded like any other agent header (AGENT-500, Choices C16).
+    let h = setup().await;
+    let access_token = jwt_with_chatgpt_account_id("acct_should_not_inject");
+    h.sessions
+        .create(
+            &h.sealing_key,
+            "codex",
+            agent_locksmith::oauth::session::DEFAULT_SESSION_LABEL,
+            "rt",
+            Some(&access_token),
+            Some(unix_now() + 3600),
+            "",
+        )
+        .await
+        .unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/v1/whatever"))
+        .and(header("chatgpt-account-id", "acct-agent-chosen"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&h.mock)
+        .await;
+
+    let resp = h
+        .server
+        .get("/api/codex/v1/whatever")
+        .add_header("authorization", &h.bearer_header)
+        .add_header("chatgpt-account-id", "acct-agent-chosen")
+        .await;
+    resp.assert_status_ok();
+}
+
 #[path = "source_isolation/oauth.rs"]
 mod isolation;
 

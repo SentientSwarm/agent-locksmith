@@ -895,6 +895,9 @@ fn build_upstream_request(
             // Phase G4 — for codex, force `OpenAI-Beta: responses=experimental`.
             // Strip the agent's value (if any) here; we re-inject below.
             || (codex_upstream && lower == "openai-beta")
+            // Phase G2 — Locksmith owns `ChatGPT-Account-ID` on codex routes:
+            // the upstream receives the selected session's value or none.
+            || (codex_upstream && lower == "chatgpt-account-id")
             || extra_strip.as_deref() == Some(&lower)
             || identity_header.as_deref() == Some(&lower)
             // #159 — the default name too, on every broker route, so a

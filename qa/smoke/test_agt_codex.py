@@ -50,6 +50,7 @@ def cx(target_factory):
     jwt = access_jwt()
     t.canaries.add(jwt, "agt-codex-access-token")
     tokens.plans["agt-rt-default-0001"] = (jwt, "agt-rt-default-0001", 3600)
+    tokens.plans["agt-rt-acct-0001"] = (jwt, "agt-rt-acct-0001", 3600)
     flaky = access_jwt(label="flaky")
     t.canaries.add(flaky, "agt-codex-flaky-access-token")
     # Short-lived first grant; its rotated refresh token is unknown to the
@@ -360,6 +361,34 @@ def test_codex_oauth_injects_token_and_account_header(cx):
     assert row["details"]["auth_mode"] == "oauth_device_code"
     assert row["details"]["oauth_session_label"] == "default"
     assert row["details"]["auth_source"] == "agent_override"
+
+
+@case(
+    "SMK-AGT-037",
+    area="AGT",
+    kind="positive",
+    covers=[API, FIX, "cli.oauth.bootstrap", "cli.agent.set-credential"],
+)
+def test_codex_account_header_is_only_the_sessions(cx):
+    """docs/concepts/oauth-flow.md#the-codex-special-case-phase-g2 G2: Locksmith owns `ChatGPT-Account-ID`
+    on codex routes, so an agent-sent value never reaches the upstream and the upstream
+    receives exactly one, the selected session's."""
+    t, up = cx["t"], cx["up"]
+    boot = bootstrap(t, "acct", "agt-rt-acct-0001")
+    assert boot.code == 0, boot.err
+    agent = enrol(
+        t, "qa-agt-codex-acct", ["codex"], {"codex": ["--oauth-session", "acct"]}
+    )
+    resp = t.http(
+        "POST",
+        "/api/codex/responses",
+        token=agent["token"],
+        headers={"ChatGPT-Account-ID": "acct-agent-chosen"},
+        body={"model": "qa-model", "input": []},
+    )
+    assert resp.status == 200
+    rec = up.last("/backend-api/codex/responses")
+    assert rec.headers.get("chatgpt-account-id") == [ACCOUNT_ID]
 
 
 @case(
