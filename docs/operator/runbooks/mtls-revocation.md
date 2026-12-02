@@ -97,6 +97,46 @@ locksmith audit query --event-class security \
 
 ---
 
+## Operator certificates on admin HTTPS
+
+The admin HTTPS listener checks operator certificates against its own blocklist and CRL. They are separate from the agent listener's: set them under `listen.admin_https.mtls`, not `listen.mtls`. Both listeners can name the same files and URL.
+
+```yaml
+listen:
+  admin_https:
+    auth_mode: mtls            # or both
+    mtls:
+      ca_bundle_path: /etc/locksmith/tls/operator-ca.crt
+      blocklist_path: /etc/locksmith/operator-blocklist
+      # crl_url: https://ca.example.com:9000/1.0/crl
+```
+
+Both keys are optional and take effect after a restart; later edits to the blocklist file are picked up every `blocklist_reload_interval_seconds` (default 30), and the CRL every `crl_refresh_interval_seconds` (default 3600). The CRL cache is `admin-mtls-crl-cache.pem` beside the database, apart from the agent listener's `mtls-crl-cache.pem`.
+
+Revoke an operator certificate with the same command as for an agent, pointing at the admin blocklist file:
+
+```bash
+openssl x509 -in alice.crt -noout -serial
+sudo locksmith mtls revoke <SERIAL_HEX> \
+    --blocklist-path /etc/locksmith/operator-blocklist \
+    --reason "alice's laptop lost"
+```
+
+Verify it landed. Within the reload interval, a request over admin HTTPS with that certificate returns 401 `invalid_credential`, and a `security` audit row records it:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' --cacert ca.crt --cert alice.crt --key alice.key \
+    https://<host>:9201/admin/operator/agents                          # revoked cert: 401
+locksmith audit query --event-class security --format json \
+    | jq '.[] | select(.event == "operator_auth_failure")'
+```
+
+The row has `auth_method` `mtls` and `details.reason` of `revoked_by_blocklist`, `revoked_by_crl` or `crl_unavailable`, with `details.serial_hex` (null for `crl_unavailable`). As on the agent side, a listener with a `crl_url` and no CRL in force refuses every operator certificate until one is applied. Under `auth_mode: both`, a request that presents a certificate is judged by the certificate alone; it does not fall back to the operator's bearer token.
+
+The admin UDS does not use certificates, so it is unaffected by either list. An operator on the daemon host keeps access over the socket with the operator token, and a bad blocklist entry cannot lock you out.
+
+---
+
 ## 4. Long-running incident
 
 For an incident spanning multiple hours:

@@ -106,7 +106,7 @@ operators:
     cert_identity: "alice@example.com"
 ```
 
-The bearer path stays available — operators can use either; both resolve to the same `OperatorIdentity`.
+The bearer path stays available — operators can use either; both resolve to the same `OperatorIdentity`. To revoke an operator certificate on admin HTTPS, see [Operator certificates on admin HTTPS](mtls-revocation.md#operator-certificates-on-admin-https).
 
 ---
 
@@ -162,7 +162,7 @@ Tailscale-only access is a common pattern.
 
 With `auth_mode: mtls`, the agent listener and admin HTTPS require a client certificate during the TLS handshake. A client without a certificate, or with one that does not chain to `ca_bundle_path`, is refused during the handshake (TLS alert `certificate_required` or `unknown_ca`). There is no HTTP response and no audit row for these refusals. With `auth_mode: both`, a client may connect without a certificate and authenticate with a bearer token.
 
-On the agent listener, after the handshake Locksmith checks the CRL and blocklist and maps the cert identity to an agent (`locksmith agent set-cert-identity`). Failures at this stage return 401 `invalid_credential` and write a `security` audit row (`mtls_auth_failure` or `mtls_unknown_identity`). A request that presents a certificate is authenticated by the certificate only; under `both` it does not fall back to a bearer token.
+On the agent listener, after the handshake Locksmith checks the CRL and blocklist and maps the cert identity to an agent (`locksmith agent set-cert-identity`). Failures at this stage return 401 `invalid_credential` and write a `security` audit row (`mtls_auth_failure` or `mtls_unknown_identity`). Admin HTTPS runs the same CRL and blocklist checks on operator certificates, from `listen.admin_https.mtls`, and writes `operator_auth_failure` rows. A request that presents a certificate is authenticated by the certificate only; under `both` it does not fall back to a bearer token.
 
 ---
 

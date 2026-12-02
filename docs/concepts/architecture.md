@@ -297,9 +297,10 @@ the admin socket or admin HTTPS), with no restart:
 - per-agent and operator credentials, OAuth sessions and consent;
 - integration definitions and native MCP review.
 
-Two files the daemon re-reads on its own: the `listen.mtls.blocklist_path`
+Files the daemon re-reads on its own: the `listen.mtls.blocklist_path`
 file (every `blocklist_reload_interval_seconds`) and the CRL from
-`listen.mtls.crl_url` (every `crl_refresh_interval_seconds`). Their paths,
+`listen.mtls.crl_url` (every `crl_refresh_interval_seconds`), and the same
+pair under `listen.admin_https.mtls` for operator certificates. Their paths,
 and every TLS certificate and key, still need a restart to change.
 
 Legacy `config.tools` entries are migrated into the registrations table at

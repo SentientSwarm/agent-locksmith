@@ -871,13 +871,14 @@ locksmith mtls crl-status
 blocklist file; `--reason` is written as a `# comment` line above it.
 `list-blocklist` prints the serials in that file. Both edit or read the file
 directly and do not contact the daemon. `--blocklist-path` must match
-`listen.mtls.blocklist_path`; the daemon picks up changes on its next reload
+`listen.mtls.blocklist_path` (agent listener) or
+`listen.admin_https.mtls.blocklist_path` (operator certificates on admin HTTPS); the daemon picks up changes on its next reload
 poll.
 
 `crl-status` does not contact the daemon and reports no CRL state. Read CRL
 state from the daemon log (`CRL applied`, `CRL refresh failed; prior snapshot
 retained`, `CRL refused` lines) and from `mtls-crl-cache.pem`, the last good
-CRL, stored beside the database file.
+CRL, stored beside the database file (`admin-mtls-crl-cache.pem` for admin HTTPS).
 
 ### Self-service (agent token required)
 
