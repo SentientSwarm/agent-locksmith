@@ -16,6 +16,8 @@ from harness.target import REPO, SMOKE_X, SMOKE_Y
 case = pytest.mark.case
 OP_Y = "op://qa/acct-y/credential"
 OP_MISSING = "op://qa/missing/credential"
+OP_ROTATED = "op://qa/acct-rotated/credential"
+OP_REFRESH = "admin.POST./admin/operator/op/refresh"
 CRED_ROUTES = {
     kind: (
         f"admin.PUT./admin/operator/{kind}/{{name}}/credential",
@@ -28,7 +30,9 @@ BAD_OPERATOR = "lkop_qacatbadoperator.not-a-real-operator-secret"
 
 @pytest.fixture(scope="module")
 def op_fake(tmp_path_factory):
-    return FakeOp(tmp_path_factory.mktemp("cat-op"), {OP_Y: SMOKE_Y})
+    return FakeOp(
+        tmp_path_factory.mktemp("cat-op"), {OP_Y: SMOKE_Y, OP_ROTATED: SMOKE_Y}
+    )
 
 
 @pytest.fixture(scope="module")
@@ -313,6 +317,120 @@ def test_unresolvable_op_reference_is_503(cust):
     reply, before, after = call(cust, token)
     assert reply.status == 503 and reply.code == "credential_unresolved"
     assert after == before, "a refused request reached the upstream"
+
+
+def op_refresh_results(result):
+    assert result.json is not None, result.out
+    return {r["reference"]: r["status"] for r in result.json["results"]}
+
+
+@case(
+    "SMK-CAT-031",
+    area="CAT",
+    kind="positive",
+    covers=["cli.op.refresh", OP_REFRESH],
+)
+def test_op_refresh_picks_up_a_changed_secret(cust, op_fake):
+    """docs/guide/03-credential-custody.md: Locksmith never re-reads an op:// reference on
+    its own; `locksmith op refresh` re-reads one reference (or all in use) and the next
+    request serves the new value. The answer names references and outcomes, never a value."""
+    public_id, token = agent(cust, "cat-op-refresh")
+    sel = uds(
+        cust,
+        "PUT",
+        f"/admin/operator/agents/{public_id}/credentials/cat-acc",
+        {"auth_spec": {"kind": "op_bearer", "reference": OP_ROTATED}},
+    )
+    assert sel.status == 200, sel.text
+    assert call(cust, token)[0].text == "Y"
+    op_fake.set_values({OP_Y: SMOKE_Y, OP_ROTATED: SMOKE_X})
+    assert call(cust, token)[0].text == "Y", "the daemon re-read op on its own"
+    calls = len(op_fake.invocations())
+    one = cust.cli("op", "refresh", "--reference", OP_ROTATED)
+    assert one.code == 0, one.err
+    assert op_refresh_results(one) == {OP_ROTATED: "refreshed"}
+    assert SMOKE_X not in one.out and SMOKE_Y not in one.out
+    assert op_fake.invocations()[calls:] == [OP_ROTATED]
+    assert call(cust, token)[0].text == "X"
+    op_fake.set_values({OP_Y: SMOKE_Y, OP_ROTATED: SMOKE_Y})
+    # Without --reference every reference in use is re-read, including OP_MISSING
+    # that SMK-CAT-027 selected: it fails, and one failure makes the exit non-zero.
+    everything = cust.cli("op", "refresh")
+    results = op_refresh_results(everything)
+    assert results[OP_ROTATED] == "refreshed"
+    assert {r: s for r, s in results.items() if r != OP_MISSING} == {
+        r: "refreshed" for r in results if r != OP_MISSING
+    }
+    assert (everything.code == 0) == (set(results.values()) == {"refreshed"}), (
+        everything.code,
+        results,
+    )
+    assert call(cust, token)[0].text == "Y"
+
+
+@case(
+    "SMK-CAT-032",
+    area="CAT",
+    kind="corner",
+    covers=["cli.op.refresh", OP_REFRESH],
+)
+def test_failed_op_refresh_keeps_the_last_good_value(cust, op_fake):
+    """docs/guide/03-credential-custody.md: when `op` cannot read the reference the outcome
+    is failed_kept_previous, the command exits non-zero, and the request still gets the
+    last good value."""
+    public_id, token = agent(cust, "cat-op-refresh-fail")
+    sel = uds(
+        cust,
+        "PUT",
+        f"/admin/operator/agents/{public_id}/credentials/cat-acc",
+        {"auth_spec": {"kind": "op_bearer", "reference": OP_ROTATED}},
+    )
+    assert sel.status == 200, sel.text
+    assert call(cust, token)[0].text == "Y"
+    op_fake.set_values({OP_Y: SMOKE_Y})  # the item is gone: `op read` exits 1
+    try:
+        failed = cust.cli("op", "refresh", "--reference", OP_ROTATED)
+        assert failed.code != 0, "a failed refresh exited 0"
+        assert op_refresh_results(failed) == {OP_ROTATED: "failed_kept_previous"}
+        reply, before, after = call(cust, token)
+        assert reply.status == 200 and reply.text == "Y"
+        assert after["Y"] == before["Y"] + 1
+    finally:
+        op_fake.set_values({OP_Y: SMOKE_Y, OP_ROTATED: SMOKE_Y})
+    recovered = cust.cli("op", "refresh", "--reference", OP_ROTATED)
+    assert recovered.code == 0, recovered.err
+    assert op_refresh_results(recovered) == {OP_ROTATED: "refreshed"}
+
+
+@case(
+    "SMK-CAT-033",
+    area="CAT",
+    kind="refusal",
+    covers=["cli.op.refresh", OP_REFRESH],
+    codes=["invalid_credential", "invalid_body", "reference_not_in_use"],
+)
+def test_op_refresh_refusals(cust, op_fake):
+    """docs/guide/03-credential-custody.md and docs/reference/error-envelope.md: refresh is
+    an operator route (a wrong bearer is 401 invalid_credential, the CLI without an operator
+    token never sends a request), a body that isn't {"reference"} is 400, and a reference
+    nothing uses is 404; none of them calls op."""
+    calls = len(op_fake.invocations())
+    wrong = uds(cust, "POST", "/admin/operator/op/refresh", {}, token=BAD_OPERATOR)
+    assert (wrong.status, wrong.code) == (401, "invalid_credential"), wrong.text
+    no_token = cust.cli("op", "refresh", use_op_token=False)
+    assert no_token.code != 0 and "OP_TOKEN" in no_token.err, no_token.err
+    bad_body = uds(cust, "POST", "/admin/operator/op/refresh", {"ref": OP_Y})
+    assert (bad_body.status, bad_body.code) == (400, "invalid_body"), bad_body.text
+    unused = uds(
+        cust,
+        "POST",
+        "/admin/operator/op/refresh",
+        {"reference": "op://qa/nothing-uses-this/credential"},
+    )
+    assert (unused.status, unused.code) == (404, "reference_not_in_use"), unused.text
+    via_cli = cust.cli("op", "refresh", "--reference", "op://qa/nothing-uses-this/x")
+    assert via_cli.code == 4, (via_cli.code, via_cli.err)
+    assert len(op_fake.invocations()) == calls, "a refused refresh ran op"
 
 
 def deleted_by_sweeps(t):

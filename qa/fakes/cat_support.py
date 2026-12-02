@@ -26,9 +26,8 @@ class FakeOp:
     def __init__(self, directory: Path, values: dict[str, str]) -> None:
         self.dir = directory
         self.calls = directory / "calls.log"
-        table = directory / "values.json"
-        table.write_text(json.dumps(values))
-        table.chmod(0o600)
+        table = self.table = directory / "values.json"
+        self.set_values(values)
         script = directory / "op"
         script.write_text(
             "#!/usr/bin/env python3\n"
@@ -46,6 +45,11 @@ class FakeOp:
             "print(value)\n"
         )
         script.chmod(0o700)
+
+    def set_values(self, values: dict[str, str]) -> None:
+        """Replace what the fake answers, as an operator editing the 1Password items would."""
+        self.table.write_text(json.dumps(values))
+        self.table.chmod(0o600)
 
     def path_env(self) -> str:
         return f"{self.dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"

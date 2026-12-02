@@ -246,6 +246,17 @@ routes:
     route: /revoked-agents/prune
   refusals:
   - invalid_credential
+- id: admin.POST./admin/operator/op/refresh
+  listener: admin
+  method: POST
+  path: /admin/operator/op/refresh
+  source:
+    file: src/admin/uds.rs
+    route: /op/refresh
+  refusals:
+  - invalid_credential
+  - invalid_body
+  - reference_not_in_use
 - id: admin.GET./admin/operator/egress/policy
   listener: admin
   method: GET
@@ -1377,6 +1388,8 @@ cli:
   command: oauth revoke
 - id: cli.oauth.status
   command: oauth status
+- id: cli.op.refresh
+  command: op refresh
 - id: cli.rekey-credentials
   command: rekey-credentials
 - id: cli.rotate
