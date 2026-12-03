@@ -312,6 +312,8 @@ pub fn build_router(state: UdsState) -> Router {
         // Phase J / M2 (LOG-3) — operational-log query. Distinct route +
         // handler from `/audit`; reads the `operational_logs` table.
         .route("/logs", get(op_query_logs))
+        // AGENT-477 — re-read `op://` references on demand.
+        .route("/op/refresh", post(op_refresh_op_references))
         .with_state(state.clone());
 
     // Phase E.3 registrations sub-router (only mounted when the repo is
@@ -878,6 +880,79 @@ struct LogQueryParams {
     offset: Option<u32>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct OpRefreshBody {
+    reference: Option<String>,
+}
+
+/// `POST /admin/operator/op/refresh` with an optional `{"reference": "op://…"}`
+/// body. Re-reads that reference, or every reference in use, from `op` and
+/// answers `{"results":[{"reference","status"}]}` — references and outcomes
+/// only, never a value. A failed read keeps the cached value.
+async fn op_refresh_op_references(
+    State(state): State<UdsState>,
+    Extension(_op): Extension<OperatorIdentity>,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::secret::RefreshError;
+    let err = |status: StatusCode, code: &str, message: &str| {
+        (
+            status,
+            Json(json!({ "error": { "code": code, "message": message } })),
+        )
+            .into_response()
+    };
+    let req: OpRefreshBody = if body.iter().all(u8::is_ascii_whitespace) {
+        OpRefreshBody::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(r) => r,
+            Err(_) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_body",
+                    "body must be {\"reference\": \"op://…\"} or empty",
+                );
+            }
+        }
+    };
+    let (Some(resolver), Some(catalog)) = (state.op_resolver.as_ref(), state.catalog.as_ref())
+    else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "op_not_configured",
+            "no op resolver in this daemon",
+        );
+    };
+    match crate::secret::refresh_op_references(
+        resolver,
+        catalog,
+        state.agent_creds.as_ref(),
+        req.reference.as_deref(),
+    )
+    .await
+    {
+        Ok(outcomes) => {
+            let results: Vec<_> = outcomes
+                .into_iter()
+                .map(|(reference, o)| json!({ "reference": reference, "status": o.as_str() }))
+                .collect();
+            (StatusCode::OK, Json(json!({ "results": results }))).into_response()
+        }
+        Err(RefreshError::NotInUse) => err(
+            StatusCode::NOT_FOUND,
+            "reference_not_in_use",
+            "no enabled registration or override uses that reference",
+        ),
+        Err(RefreshError::Backend) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "backend_error",
+            "refresh failed",
+        ),
+    }
+}
+
 /// `GET /admin/operator/logs?level&component&since_ms&until_ms&limit&offset`
 /// — query the operational-log stream. Distinct from `/audit`: separate
 /// table, separate handler, `{"logs":[...]}` envelope. `400`s on an
@@ -1060,15 +1135,25 @@ async fn op_set_agent_credential(
         Ok(()) => {
             // An `op_*` override must resolve without a restart (T2.2).
             state.resync_op_references().await;
-            (
-                StatusCode::OK,
-                Json(json!({
-                    "agent_public_id": agent.public_id,
-                    "registration": registration,
-                    "auth_spec": body.auth_spec,
-                })),
-            )
-                .into_response()
+            let mut resp = json!({
+                "agent_public_id": agent.public_id,
+                "registration": registration,
+                "auth_spec": body.auth_spec,
+            });
+            // The selection is stored either way; say whether `op` could
+            // resolve the reference, so a mistyped one isn't silent. The
+            // answer names no value.
+            if let (Some(reference), Some(resolver)) =
+                (body.auth_spec.op_reference(), state.op_resolver.as_ref())
+            {
+                resp["op_status"] = if resolver.get(reference).is_some() {
+                    "resolved"
+                } else {
+                    "degraded"
+                }
+                .into();
+            }
+            (StatusCode::OK, Json(resp)).into_response()
         }
         Err(e) => admin_err_response(e.into()),
     }

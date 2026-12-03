@@ -38,6 +38,8 @@ mod integration_test;
 mod m2_integration_test;
 #[path = "op_credential_proxy_test.rs"]
 mod op_credential_proxy_test;
+#[path = "op_refresh_test.rs"]
+mod op_refresh_test;
 #[path = "op_source_safety_test.rs"]
 mod op_source_safety_test;
 #[path = "proxy_acl_test.rs"]

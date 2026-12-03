@@ -8,8 +8,8 @@ instead, in one of two places:
   encrypts the value with a sealing key, stores it in its database and
   never shows it again.
 - **1Password.** You give Locksmith an `op://` reference. The daemon reads
-  it with the 1Password CLI when the selection changes and at startup,
-  never per request.
+  it with the 1Password CLI at startup, when the selection changes and when
+  you run `locksmith op refresh`, never per request.
 
 Start from journey 1 with the operator credential and configuration
 written, and the daemon stopped.
@@ -111,17 +111,29 @@ sweeper after a grace period.
 
 ## Select a 1Password reference
 
-Install the [1Password CLI](../operator/1password-setup.md) on the
-daemon's host and sign it in for the user the daemon runs as. Selecting an
-`op://` reference uses the admin API; the `locksmith` CLI has no flag for it
-yet. Send it over the admin socket with your operator token:
+Locksmith reads `op://` references with the 1Password CLI, so install the
+[1Password CLI](../operator/1password-setup.md) on the daemon's host. The
+daemon has no person to sign `op` in, so give it a service account. [Create a
+read-only service account](../operator/1password-setup.md#daemon) on the vault
+that holds the credentials. Put its
+token in the daemon's `EnvironmentFile`, a file only the daemon's user can
+read (mode 0600). If you start `locksmithd` from a shell as in this journey,
+stop it, export the variable in that shell and start it again instead:
+
+```text
+OP_SERVICE_ACCOUNT_TOKEN=ops_...
+```
+
+The daemon passes `OP_*` variables on to `op`, so `op` signs in with that
+token. Restart the daemon after you change the file.
+
+Select a reference for an agent with `--op-bearer`. For a header other than
+`Authorization`, use `--op-header <Header-Name>:<reference>` instead:
 
 <!-- uat:step op-select -->
 ```sh
-curl -fsS --unix-socket "$LOCKSMITH_SOCKET" -X PUT \
-  -H "Authorization: Bearer $LOCKSMITH_OP_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"auth_spec":{"kind":"op_bearer","reference":"op://Agents/accounts-y/credential"}}' \
-  "http://locksmith/admin/operator/agents/$REPORTING_BOT_ID/credentials/accounts"; echo
+locksmith agent set-credential "$REPORTING_BOT_ID" accounts \
+  --op-bearer op://Agents/accounts-y/credential
 locksmith agent credentials list "$REPORTING_BOT_ID"
 ```
 
@@ -135,8 +147,49 @@ curl -fsS -H "Authorization: Bearer $REPORTING_BOT_TOKEN" \
   "http://127.0.0.1:$LOCKSMITH_PORT/api/accounts/check"; echo
 ```
 
-If 1Password cannot resolve the reference, the call fails with
-`503 credential_unresolved` and nothing reaches the service.
+`set-credential` refuses a reference that does not start with `op://` and
+exits 64 before it contacts the daemon. It stores a well-formed reference even
+if `op` cannot resolve it yet. The command then prints the selection, reports
+the credential as degraded and exits 1. Calls answer
+`503 credential_unresolved` and nothing reaches the service. Fix the item or
+the service account, then run `locksmith op refresh` as shown below.
+
+## Pick up a changed secret
+
+The daemon never re-reads a value it already holds, so a changed item does
+not reach your agents by itself. After you change the item in 1Password, tell
+Locksmith with the operator token:
+
+<!-- uat:step op-refresh -->
+```sh
+locksmith op refresh --reference op://Agents/accounts-y/credential
+```
+
+![The refresh reports the reference, never the value](img/03-credential-custody/op-refresh.svg)
+
+The command prints each reference with its outcome and never a value. Without
+`--reference` it re-reads every reference in use. The next call uses the new
+value, with no daemon restart:
+
+<!-- uat:step op-call-refreshed -->
+```sh
+curl -fsS -H "Authorization: Bearer $REPORTING_BOT_TOKEN" \
+  "http://127.0.0.1:$LOCKSMITH_PORT/api/accounts/check"; echo
+```
+
+If `op` cannot read the reference, the command exits 1. When Locksmith holds a
+value, the outcome is `failed_kept_previous` and it keeps serving that last
+good value. With nothing cached the outcome is `failed` and the credential
+stays degraded. Either way Locksmith logs one `op_refresh_failed` entry that
+names the reference in `fields`. Read it as in
+[journey 7](07-audit-and-monitor.md#read-the-operational-log), with
+`level=warn&component=config` added to the query. A rate-limited or
+unreachable 1Password is a temporary failure. Wait, then run the command again,
+and do not call it in a loop.
+
+The same refresh works for a credential that was degraded at startup because
+`op` was unavailable. Once `op` can read the reference, `locksmith op refresh`
+restores it without a restart.
 
 ## When the key is missing
 

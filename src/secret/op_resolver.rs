@@ -68,6 +68,26 @@ impl OpCommand for OpCliCommand {
     }
 }
 
+/// Result of re-reading one reference on operator request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshOutcome {
+    Refreshed,
+    /// The read failed; the value cached before it is still served.
+    FailedKeptPrevious,
+    /// The read failed and nothing was cached (the credential stays degraded).
+    Failed,
+}
+
+impl RefreshOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Refreshed => "refreshed",
+            Self::FailedKeptPrevious => "failed_kept_previous",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// Resolver + cache for `op://` references.
 pub struct OpResolver {
     command: Box<dyn OpCommand>,
@@ -123,6 +143,62 @@ impl OpResolver {
         self.rebuild(references, true);
     }
 
+    /// Re-read exactly `references` from `op` and publish each success into
+    /// the cache; every other cached value is kept. A reference whose read
+    /// fails keeps the value it had (a refresh must not turn a working
+    /// credential into a 503) and is reported `FailedKeptPrevious` (`Failed`
+    /// when nothing was cached, so the credential is still degraded). Each
+    /// failure emits one `op_refresh_failed` operational-log entry naming the
+    /// reference, never a value. Operator-triggered
+    /// (`POST /admin/operator/op/refresh`), NEVER on the hot path. The
+    /// outcomes carry references only, never values.
+    pub fn reread(&self, references: &[String]) -> Vec<(String, RefreshOutcome)> {
+        let _guard = self.rebuild.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next: HashMap<String, SecretString> = (**self.cache.load()).clone();
+        let mut outcomes = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for reference in references {
+            if !seen.insert(reference.as_str()) {
+                continue;
+            }
+            match self.read_one(reference) {
+                Some(value) => {
+                    next.insert(reference.clone(), value);
+                    outcomes.push((reference.clone(), RefreshOutcome::Refreshed));
+                }
+                None => {
+                    let kept = next.contains_key(reference);
+                    // Dependency errors can echo credential material; log only
+                    // the reference and a classified cause.
+                    warn!(reference = %reference, kept_previous = kept, cause = "op_read_failed", "op reference refresh failed");
+                    if let Some(emitter) = self.emitter.as_ref() {
+                        emitter.emit(
+                            crate::repo::LogLevel::Warn,
+                            crate::repo::LogComponent::Config,
+                            "op_refresh_failed",
+                            "op:// reference refresh failed; previous value kept if any",
+                            Some(serde_json::json!({
+                                "reference": reference,
+                                "cause": "op_read_failed",
+                                "kept_previous": kept,
+                            })),
+                        );
+                    }
+                    outcomes.push((
+                        reference.clone(),
+                        if kept {
+                            RefreshOutcome::FailedKeptPrevious
+                        } else {
+                            RefreshOutcome::Failed
+                        },
+                    ));
+                }
+            }
+        }
+        self.cache.store(Arc::new(next));
+        outcomes
+    }
+
     fn rebuild(&self, references: &[String], reuse_cached: bool) {
         let _guard = self.rebuild.lock().unwrap_or_else(|e| e.into_inner());
         let current = self.cache.load();
@@ -154,13 +230,22 @@ impl OpResolver {
         }
     }
 
-    /// Invoke `op` for one reference. `None` (logged + emitted on the
-    /// operational-log stream) when it can't be resolved.
-    fn resolve_one(&self, reference: &str) -> Option<SecretString> {
+    /// Invoke `op` once for `reference`; `None` when it fails or answers
+    /// empty. Logs nothing: callers say what a failure means.
+    fn read_one(&self, reference: &str) -> Option<SecretString> {
         self.invocations.fetch_add(1, Ordering::Relaxed);
         match self.command.read(reference) {
             Ok(value) if !secrecy::ExposeSecret::expose_secret(&value).is_empty() => Some(value),
-            _ => {
+            _ => None,
+        }
+    }
+
+    /// Invoke `op` for one reference. `None` (logged + emitted on the
+    /// operational-log stream) when it can't be resolved.
+    fn resolve_one(&self, reference: &str) -> Option<SecretString> {
+        match self.read_one(reference) {
+            Some(value) => Some(value),
+            None => {
                 // Dependency errors can echo credential material; retain only
                 // the selected reference and a classified cause.
                 warn!(reference = %reference, cause = "op_read_failed", "op reference resolution failed; degraded");
@@ -235,6 +320,22 @@ pub async fn resync_op_references(
     overrides: Option<&AgentCredentialRepository>,
 ) {
     let _cycle = resolver.resync.lock().await;
+    let Some(references) = references_in_use(catalog, overrides).await else {
+        warn!("op resync skipped: agent override read failed; cache unchanged");
+        return;
+    };
+    let resolver = resolver.clone();
+    if let Err(e) = tokio::task::spawn_blocking(move || resolver.sync(&references)).await {
+        warn!(error = %e, "op resync task failed; cache unchanged");
+    }
+}
+
+/// Every `op://` reference in use: enabled catalog registrations plus every
+/// per-agent override. `None` when the override table can't be read.
+async fn references_in_use(
+    catalog: &ArcSwap<Catalog>,
+    overrides: Option<&AgentCredentialRepository>,
+) -> Option<Vec<String>> {
     let mut references = catalog_op_references(&catalog.load());
     if let Some(repo) = overrides {
         match repo.list_all().await {
@@ -249,15 +350,46 @@ pub async fn resync_op_references(
                     .filter_map(|o| o.auth_spec.op_reference().map(str::to_string)),
             ),
             Err(e) => {
-                warn!(error = %e, "op resync skipped: agent override read failed; cache unchanged");
-                return;
+                warn!(error = %e, "agent override read failed");
+                return None;
             }
         }
     }
+    Some(references)
+}
+
+/// Why an operator refresh could not run.
+#[derive(Debug)]
+pub enum RefreshError {
+    /// The named reference is not used by any enabled registration or override.
+    NotInUse,
+    /// The override table could not be read, or the read task failed.
+    Backend,
+}
+
+/// Operator-requested re-read (`POST /admin/operator/op/refresh`). With
+/// `only`, re-reads that one reference (which must be in use); without,
+/// every reference in use. Runs under the resync lock so it can't interleave
+/// with a resync. Failed reads keep the cached value.
+pub async fn refresh_op_references(
+    resolver: &Arc<OpResolver>,
+    catalog: &ArcSwap<Catalog>,
+    overrides: Option<&AgentCredentialRepository>,
+    only: Option<&str>,
+) -> Result<Vec<(String, RefreshOutcome)>, RefreshError> {
+    let _cycle = resolver.resync.lock().await;
+    let in_use = references_in_use(catalog, overrides)
+        .await
+        .ok_or(RefreshError::Backend)?;
+    let targets: Vec<String> = match only {
+        Some(r) if in_use.iter().any(|u| u == r) => vec![r.to_string()],
+        Some(_) => return Err(RefreshError::NotInUse),
+        None => in_use,
+    };
     let resolver = resolver.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || resolver.sync(&references)).await {
-        warn!(error = %e, "op resync task failed; cache unchanged");
-    }
+    tokio::task::spawn_blocking(move || resolver.reread(&targets))
+        .await
+        .map_err(|_| RefreshError::Backend)
 }
 
 #[cfg(test)]

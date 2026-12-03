@@ -34,6 +34,13 @@ pub enum CliError {
     /// Exits 2 (per §4.7.2 usage convention).
     #[error("usage: {0}")]
     Usage(String),
+    /// A selection the CLI refuses before any admin call (EX_USAGE, 64),
+    /// e.g. a reference that is not an `op://` reference.
+    #[error("{0}")]
+    Refused(String),
+    /// The command succeeded but left something degraded (exits 1).
+    #[error("{0}")]
+    Degraded(String),
 }
 
 impl CliError {
@@ -45,6 +52,7 @@ impl CliError {
             Self::Server { status: 404, .. } => 4,
             Self::Server { status: 409, .. } => 5,
             Self::InvalidAdminUrl(_) | Self::Usage(_) => 2,
+            Self::Refused(_) => 64,
             _ => 1,
         }
     }

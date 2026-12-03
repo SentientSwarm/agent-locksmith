@@ -10,7 +10,8 @@ import pytest
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "guide"
 PAGE = "03-credential-custody.md"
 PORTS = ("LOCKSMITH_PORT", "REFERENCE_PORT")
-OP_VALUES = {"op://Agents/accounts-y/credential": "synthetic-private-account-y"}
+OP_REF = "op://Agents/accounts-y/credential"
+OP_VALUES = {OP_REF: "synthetic-private-account-y"}
 
 
 def case(n, kind="positive", covers=()):
@@ -38,8 +39,13 @@ def counts(j):
         return json.loads(r.read())
 
 
+def set_op_values(j, values):
+    """Change what the stub `op` answers, as an operator editing the item would."""
+    (j.work / "op-stub" / "values.json").write_text(json.dumps(values))
+
+
 def stub_op(j):
-    """A stand-in `op` that answers `op read <ref>` from a fixed synthetic table."""
+    """A stand-in `op` that answers `op read <ref>` from a synthetic table the test edits."""
     bin_dir = j.work / "op-stub"
     bin_dir.mkdir()
     table = bin_dir / "values.json"
@@ -97,7 +103,26 @@ def test_op_reference_selects_the_account(journey):
     assert journey.run("op-call").out.strip() == "Y"
 
 
-@case(5, kind="refusal", covers=["start-without-key", "no-key-call"])
+@case(5, covers=["op-refresh", "op-call-refreshed"])
+def test_refresh_picks_up_a_changed_secret(journey):
+    # The operator changes the item in 1Password: now account X's credential.
+    set_op_values(journey, {OP_REF: "synthetic-private-account-x"})
+    assert journey.run("op-call", shot=False).out.strip() == "Y"  # cached, not re-read
+    out = journey.run("op-refresh").out
+    assert OP_REF in out and "refreshed" in out
+    assert "synthetic-private-account" not in out
+    assert journey.run("op-call-refreshed").out.strip() == "X"
+
+
+@case(6, kind="refusal", covers=["op-refresh", "op-call-refreshed"])
+def test_failed_refresh_keeps_the_last_good_value(journey):
+    set_op_values(journey, {})  # op can no longer read the reference
+    result = journey.run("op-refresh", expect=1, shot=False)
+    assert "failed_kept_previous" in result.out
+    assert journey.run("op-call-refreshed", shot=False).out.strip() == "X"
+
+
+@case(7, kind="refusal", covers=["start-without-key", "no-key-call"])
 def test_missing_sealing_key_fails_closed(journey):
     assert journey.stop("start", signal.SIGTERM) == 0
     journey.start("start-without-key", ready=lambda: live(journey))

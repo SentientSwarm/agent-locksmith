@@ -190,9 +190,24 @@ pub struct SetCredentialArgs {
     /// the broker picks the account.
     #[arg(long, conflicts_with_all=["auth","no_auth","oauth_session","stored_bearer_stdin","stored_bearer_ref"])]
     pub broker: bool,
+    /// Select a 1Password reference: Locksmith sends the value `op` reads
+    /// from `op://<vault>/<item>/<field>` as a bearer token. Only the
+    /// reference is stored (AGENT-230).
+    #[arg(long, value_name = "OP_REF", conflicts_with_all=["auth","no_auth","oauth_session","stored_bearer_stdin","stored_header_stdin","stored_bearer_ref","broker","op_header"])]
+    pub op_bearer: Option<String>,
+    /// Select a 1Password reference sent in a header, as
+    /// `<Header-Name>:op://<vault>/<item>/<field>`.
+    #[arg(long, value_name = "HEADER:OP_REF", conflicts_with_all=["auth","no_auth","oauth_session","stored_bearer_stdin","stored_header_stdin","stored_bearer_ref","broker","op_bearer"])]
+    pub op_header: Option<String>,
 }
 
 pub async fn run(client: &CliClient, format: Format, cmd: AgentCmd) -> Result<(), CliError> {
+    // A malformed op reference is refused before anything else, admin call included.
+    if let AgentCmd::SetCredential(args) = &cmd
+        && (args.op_bearer.is_some() || args.op_header.is_some())
+    {
+        build_auth_spec(args)?;
+    }
     let token = CliClient::op_token()?;
     match cmd {
         AgentCmd::McpGrants { command } => {
@@ -372,6 +387,11 @@ pub async fn run(client: &CliClient, format: Format, cmd: AgentCmd) -> Result<()
                 )
                 .await?;
             print(&resp, format);
+            if resp["op_status"] == "degraded" {
+                return Err(CliError::Degraded(
+                    "selection stored, but op could not resolve the reference: the credential is degraded (calls answer 503) until it resolves; fix the reference or sign op in, then run `locksmith op refresh`".into(),
+                ));
+            }
         }
         AgentCmd::UnsetCredential { id, registration } => {
             client
@@ -419,6 +439,19 @@ pub async fn run(client: &CliClient, format: Format, cmd: AgentCmd) -> Result<()
     Ok(())
 }
 
+/// Refuse a reference that is not `op://<path>` (exit 64) before any admin
+/// call. The daemon checks again; this keeps a pasted non-reference, which
+/// may be a secret value, from leaving the CLI. The message never echoes it.
+fn check_op_reference(reference: &str) -> Result<(), CliError> {
+    if reference.starts_with("op://") && reference.len() > "op://".len() {
+        Ok(())
+    } else {
+        Err(CliError::Refused(
+            "an op reference must look like op://<vault>/<item>/<field>".into(),
+        ))
+    }
+}
+
 /// Translate the CLI's `--auth` / `--no-auth` / `--oauth-session`
 /// flags into the canonical `AuthSpec` JSON shape that the admin
 /// endpoint persists. Returns a usage error on conflicting / missing
@@ -428,6 +461,24 @@ pub async fn run(client: &CliClient, format: Format, cmd: AgentCmd) -> Result<()
 fn build_auth_spec(args: &SetCredentialArgs) -> Result<Value, CliError> {
     if let Some(secret_ref) = &args.stored_bearer_ref {
         return Ok(json!({"kind":"stored_bearer","secret_ref":secret_ref}));
+    }
+    if let Some(reference) = &args.op_bearer {
+        check_op_reference(reference)?;
+        return Ok(json!({"kind": "op_bearer", "reference": reference}));
+    }
+    if let Some(spec) = &args.op_header {
+        let (header, reference) = spec.split_once(':').ok_or_else(|| {
+            CliError::Refused(
+                "--op-header requires <Header-Name>:op://<vault>/<item>/<field>".into(),
+            )
+        })?;
+        if header.trim().is_empty() {
+            return Err(CliError::Refused(
+                "--op-header requires a non-empty header name".into(),
+            ));
+        }
+        check_op_reference(reference)?;
+        return Ok(json!({"kind": "op_header", "header": header, "reference": reference}));
     }
     if args.no_auth {
         return Ok(json!({"kind": "none"}));

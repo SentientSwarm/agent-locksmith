@@ -2,7 +2,7 @@
 
 This guide describes how to use 1Password Environments + Service Accounts as the source-of-truth for site-repo `.env` files, materializing them at deploy time via the `op` CLI. This repository does not ship those scripts: the page describes a pattern, and the script names below are examples to adapt to your own deployment tooling.
 
-This is separate from Locksmith's own `op_header` / `op_bearer` custody, where the daemon resolves `op://` references itself (see [keep credentials in Locksmith](../guide/03-credential-custody.md)). That needs no `.env` rendering.
+This is separate from Locksmith's own `op_header` / `op_bearer` custody, where the daemon resolves `op://` references itself (see [keep credentials in Locksmith](../guide/03-credential-custody.md)). That needs no `.env` rendering. For the daemon's own service account and for refreshing after a secret changes, see [section 11](#daemon).
 
 **The 1P substrate is opt-in.** Site repos (for example, one for Locksmith and one per agent) work fine without it — mode-0600 `.env` on disk is a perfectly reasonable alternative for small fleets with a single operator. This guide is for operators who want one of:
 
@@ -27,6 +27,7 @@ If none of those motivate you, stop reading. Mode-0600 `.env` files maintained p
 8. [Rotation write-back (optional)](#rotation)
 9. [Operational gotchas](#gotchas)
 10. [When NOT to use this](#when-not)
+11. [Locksmith's own service account and refresh](#daemon)
 
 ---
 
@@ -391,6 +392,57 @@ Mode-0600 `.env` files maintained per-host are a perfectly fine alternative if:
 - Setup ceremony cost (per-host SA provisioning, Keychain management, 1P Environment maintenance) outweighs the value
 
 Phase H ships the substrate as a **complete, optional feature**. Adopt it when your operational scale or security posture justifies the complexity. Don't adopt it just because it's there.
+
+---
+
+<a id="daemon"></a>
+## 11. Locksmith's own service account and refresh
+
+Sections 2 to 10 render `.env` files at deploy time. This section covers the other use: `locksmithd` resolves `op://` references itself ([keep credentials in Locksmith](../guide/03-credential-custody.md)). It needs no Environment and no rendering. It needs the `op` CLI on its host (only `op read`, so the install steps in section 2 for the beta `environment` command are not needed) and a way to sign `op` in with nobody present.
+
+### 11.1 Create a read-only service account for the daemon
+
+Give the daemon its own service account with read access to one vault. Run the command from a session that is allowed to create service accounts, such as the operator's own signed-in `op`. That vault holds only the credentials Locksmith brokers. Do not give the account a vault that agents or other tools read, because Locksmith could then serve those items to an agent that selects their reference.
+
+```bash
+op service-account create locksmith-daemon \
+    --vault "<vault>:read_items" \
+    --expires-in 90d --raw
+```
+
+`--raw` prints the token and nothing else. Capture it straight into the file in the next step, not into your shell history or a command line. The scope is immutable, so adding a vault later means creating a new service account and rotating the token. Every token should expire, so rotate it before then: put the new token in the environment file and restart the daemon. After the old token expires, refreshes fail. After the next restart every reference degrades and calls answer `503 credential_unresolved`.
+
+### 11.2 Put the token in the daemon's environment file
+
+Add one line to the `EnvironmentFile` of the daemon's unit. Make the file readable only by the daemon's user (mode 0600), as for the sealing keys:
+
+```text
+OP_SERVICE_ACCOUNT_TOKEN=ops_...
+```
+
+`locksmithd` passes `OP_*` variables on to `op`, so `op read` authenticates with the token and no desktop session or `op signin` is needed. Restart the daemon to load a new token. Keep the token off the command line and out of the unit file itself.
+
+### 11.3 Refresh after a secret changes
+
+The daemon reads an `op://` reference at startup and when a selection changes, and never per request. It does not re-read a value it already holds, so it does not notice that you changed the item. After you change a secret in 1Password, run:
+
+```bash
+locksmith op refresh --reference op://<vault>/<item>/<field>
+```
+
+Without `--reference` the command re-reads every reference in use. It prints one outcome per reference and never a value. The next proxied call uses the new value, with no restart.
+
+| Outcome | Meaning |
+|---|---|
+| `refreshed` | `op` returned a value and Locksmith now serves it. |
+| `failed_kept_previous` | `op` could not read the reference. Locksmith keeps serving the last good value, logs one `op_refresh_failed` entry naming the reference, and the command exits 1. |
+| `failed` | `op` could not read the reference and Locksmith holds no value for it. The credential stays degraded (503), the entry is logged and the command exits 1. |
+
+A reference that no enabled registration or per-agent selection uses is refused with `404 reference_not_in_use`. A request without the operator token answers 401, and the CLI exits non-zero.
+
+1Password limits how often a service account may read. A `429` shows up as a failed outcome. Wait and run the command again once. Do not put it in a loop, and do not run it per request. One refresh per changed secret is the expected load.
+
+If `op` was unavailable at startup, credentials that select a reference answer `503 credential_unresolved` and the daemon stays up. Once `op` works, `locksmith op refresh` restores them without a restart.
 
 ---
 

@@ -130,6 +130,10 @@ name = "bootstrap_only_daemon_test"
 path = "tests/bootstrap_only_daemon_test.rs"
 
 [[test]]
+name = "agent_op_select_test"
+path = "tests/agent_op_select_test.rs"
+
+[[test]]
 name = "broker_daemon_test"
 path = "tests/broker_daemon_test.rs"
 
